@@ -1,7 +1,12 @@
 // Post chain: depth of field, motion blur, bloom, filmic tonemap, grade, grain, dither. Image writers.
 #include "core.h"
 #pragma GCC diagnostic ignored "-Wignored-attributes"
+#ifdef _WIN32
+#define dlopen(n,f) dllOpen("zlib1.dll")
+#define dlsym dllSym
+#else
 #include <dlfcn.h>
+#endif
 #include <omp.h>
 #include <cstdio>
 namespace core {
@@ -82,7 +87,7 @@ void postChain(FrameBuf&fb,const FrameState*pv,const FrameState*nx,ImgF&col,std:
 typedef int(*compress2_t)(uint8_t*,unsigned long*,const uint8_t*,unsigned long,int);typedef unsigned long(*crc32_t)(unsigned long,const uint8_t*,unsigned);
 bool writeImage(const std::string&fn,const uint8_t*rgb,int W,int H){static void*z=dlopen("libz.so.1",RTLD_NOW);static auto comp=z?(compress2_t)dlsym(z,"compress2"):nullptr;static auto crc=z?(crc32_t)dlsym(z,"crc32"):nullptr;bool png=fn.size()>4&&fn.substr(fn.size()-4)==".png";
   if(!png||!comp||!crc){if(fn.size()>4&&fn.substr(fn.size()-4)==".ppm"){FILE*f=fopen(fn.c_str(),"wb");if(!f)return false;fprintf(f,"P6 %d %d 255\n",W,H);fwrite(rgb,1,(size_t)W*H*3,f);fclose(f);return true;}
-    std::string c="ffmpeg -v error -y -f rawvideo -pix_fmt rgb24 -s "+std::to_string(W)+"x"+std::to_string(H)+" -i - -q:v 2 '"+fn+"'";FILE*p=popen(c.c_str(),"w");if(!p)return false;fwrite(rgb,1,(size_t)W*H*3,p);return pclose(p)==0;}
+    std::string c="ffmpeg -v error -y -f rawvideo -pix_fmt rgb24 -s "+std::to_string(W)+"x"+std::to_string(H)+" -i - -q:v 2 " VF_Q+fn+VF_Q;FILE*p=popen(c.c_str(),VF_POPEN_W);if(!p)return false;fwrite(rgb,1,(size_t)W*H*3,p);return pclose(p)==0;}
   FILE*f=fopen(fn.c_str(),"wb");if(!f){printf("cannot write %s\n",fn.c_str());return false;}std::vector<uint8_t> raw((size_t)(W*3+1)*H);
   #pragma omp parallel for
   for(int y=0;y<H;y++){uint8_t*o=&raw[(size_t)y*(W*3+1)];const uint8_t*s=rgb+(size_t)y*W*3;*o++=1;for(int i=0;i<W*3;i++)o[i]=s[i]-(i>=3?s[i-3]:0);}

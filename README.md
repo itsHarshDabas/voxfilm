@@ -16,6 +16,15 @@ Needs Ubuntu 24.04 (or WSL2 with it) on an x86-64 CPU with AVX2. AVX-512 is used
 ./bin/hello HELLO preset=final mp4=hello_final.mp4  # 1080x1920
 ```
 
+### Windows
+
+The engine also builds natively in an [MSYS2](https://www.msys2.org) UCRT64 shell. The first video's final shots were partly rendered this way, using its own build script; `build.sh` here uses the same compiler flags but has not been run on Windows yet.
+
+```bash
+pacman -S mingw-w64-ucrt-x86_64-{gcc,embree,openimagedenoise,ffmpeg}
+./build.sh template bin/hello.exe
+```
+
 ## Start a new video
 
 Copy `template/` somewhere else and keep that video's shots there:
@@ -35,6 +44,7 @@ Each shot is a `RegShot{id, seconds, build, animate}`. `build` creates everythin
 | `engine/vf.h` | The scene API: math, meshes, materials, lights, fog, camera, post, shots. Read this first. |
 | `engine/core_*.cpp` | Path tracing, shadow maps and fog, temporal filtering, denoising, post |
 | `engine/avx512_compat.h` | Runs the 16-wide code on CPUs without AVX-512 |
+| `engine/win_compat.*` | Windows stand-ins for POSIX calls |
 | `kits/env*` | Block and prop library; ready-made street, bedroom, cave mouth and cave interior sets |
 | `kits/chars*` | Poseable villagers and the "Listener" monster (with arm and leg IK) |
 | `template/` | A small commented shot to copy |

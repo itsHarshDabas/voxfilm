@@ -3,7 +3,9 @@
 #include <cstdio>
 #include <omp.h>
 #include <cstdlib>
+#ifndef _WIN32
 #include <sys/mman.h>
+#endif
 namespace core {
 Cam makeCam(const Camera&c,int W,int H){Cam k;k.o=c.pos;k.fw=normalize(c.target-c.pos);V3 u=std::fabs(k.fw.y)>.9995f?V3(0,0,-1):V3(0,1,0);k.rt=normalize(cross(k.fw,u));k.up=cross(k.rt,k.fw);
   float a=std::cos(c.roll),b=std::sin(c.roll);V3 r=k.rt*a+k.up*b;k.up=k.up*a-k.rt*b;k.rt=r;k.th=std::tan(c.fovY*.5f);k.asp=(float)W/H;k.W=W;k.H=H;k.focus=c.focus>0?c.focus:length(c.target-c.pos);k.aperture=c.aperture;return k;}
@@ -17,10 +19,14 @@ static Mesh makeProxy(const Mesh&m,float c){Mesh o;size_t nv=m.P.size(),nt=m.I.s
   size_t c2=1024;while(c2<std::min(nt,o.P.size()*6)*2)c2*=2;std::vector<uint64_t> ts(c2,~0ull);size_t used=0;for(size_t t=0;t<nt;t++){uint32_t a=mp[m.I[t*3]],b=mp[m.I[t*3+1]],d=mp[m.I[t*3+2]];if(a==b||b==d||a==d)continue;uint32_t lo=std::min(a,std::min(b,d)),hi=std::max(a,std::max(b,d)),mi=a^b^d^lo^hi;uint64_t k=mix(((uint64_t)lo<<40)^((uint64_t)mi<<20)^hi)&~1ull;size_t h=k>>8&(c2-1);bool dup=false;while(ts[h]!=~0ull){if(ts[h]==k){dup=true;break;}h=(h+1)&(c2-1);}if(dup)continue;if(used*4<c2*3){ts[h]=k;used++;}o.I.push_back(a);o.I.push_back(b);o.I.push_back(d);if(m.M.size())o.M.push_back(t<m.M.size()?m.M[t]:0);}
   o.P.reserve(o.P.size()+2);return o;}
 // Back the BVHs and meshes with 2 MB pages (this process only): random GI rays over a GB of geometry otherwise spend much of their time in TLB misses
+#ifdef _WIN32
+static void useHugePages(){} // 2 MB pages need an administrator privilege on Windows; speed only, no effect on the image
+#else
 static void useHugePages(){FILE*f=fopen("/proc/self/maps","r");if(!f)return;struct Rg{uintptr_t a,b;};std::vector<Rg> v;char ln[512];while(fgets(ln,512,f)){unsigned long a,b,off,ino;char pm[8],dv[16];if(sscanf(ln,"%lx-%lx %7s %lx %15s %lu",&a,&b,pm,&off,dv,&ino)<6)continue;if(ino||pm[0]!='r'||pm[1]!='w'||strstr(ln,"[stack")||strstr(ln,"[v"))continue;a=(a+0x1fffff)&~0x1ffffful;b&=~0x1ffffful;if(b>a)v.push_back({a,b});}fclose(f);
   std::vector<Rg> w;for(auto&r:v)for(uintptr_t a=r.a;a<r.b;a+=64ul<<20)w.push_back({a,std::min(r.b,a+(64ul<<20))});
   #pragma omp parallel for schedule(dynamic,1)
   for(size_t i=0;i<w.size();i++){madvise((void*)w[i].a,w[i].b-w[i].a,14/*MADV_HUGEPAGE*/);madvise((void*)w[i].a,w[i].b-w[i].a,25/*MADV_COLLAPSE*/);}}
+#endif
 void SceneRT::init(Scene&s,const std::vector<FrameState>&probe,const std::vector<uint8_t>&dynMask){S=&s;auto t0=clk::now();dev=rtcNewDevice(getenv("VF_EMB")?getenv("VF_EMB"):nullptr);int bq=getenv("VF_BQ")?atoi(getenv("VF_BQ")):1,sfl=getenv("VF_SF")?atoi(getenv("VF_SF")):0,tq=getenv("VF_TQ")?atoi(getenv("VF_TQ")):1;size_t nm=s.meshes.size();ms.resize(nm);mrad.resize(nm);mctr.resize(nm);
   for(size_t i=0;i<nm;i++){auto&m=s.meshes[i];tris+=m.I.size()/3;V3 lo(1e9f),hi(-1e9f);for(auto&p:m.P)for(int k=0;k<3;k++){lo[k]=std::min(lo[k],p[k]);hi[k]=std::max(hi[k],p[k]);}if(m.P.empty())lo=hi=V3(0);mctr[i]=(lo+hi)*.5f;mrad[i]=length(hi-lo)*.5f;}
   // Embree reads 16 bytes per vertex: pad so that shared float3 buffers never read past the end

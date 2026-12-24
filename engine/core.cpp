@@ -10,8 +10,12 @@
 #include <map>
 #include <deque>
 #include <omp.h>
+#ifndef _WIN32
 #include <sys/resource.h>
 #include <sys/stat.h>
+static int makeDir(const char*p){return mkdir(p,0755);}
+static double peakRamGB(){rusage ru;getrusage(RUSAGE_SELF,&ru);return ru.ru_maxrss/1048576.;}
+#endif
 #include <unistd.h>
 using namespace core;
 int main(int c,char**v){std::string id=c>1?v[1]:"";std::map<std::string,std::string> a;for(int i=2;i<c;i++){std::string s=v[i];auto e=s.find('=');if(e==std::string::npos){printf("ignored argument %s (use key=value)\n",v[i]);continue;}a[s.substr(0,e)]=s.substr(e+1);}
@@ -30,8 +34,8 @@ int main(int c,char**v){std::string id=c>1?v[1]:"";std::map<std::string,std::str
   SceneRT R;R.lod=P.lod;{ // probe the whole shot once: which instances ever move, and what the camera sees
     std::vector<FrameState> pr;std::vector<uint8_t> dm(S.inst.size(),0);FrameState fs;for(int f=0;f<=lastF+(temporal?0:1);f++){capture(f,!temporal&&f==lastF+1?tStill:f/(float)FPS,fs);if(f==0){pr.push_back(fs);continue;}for(size_t i=0;i<dm.size();i++)dm[i]|=memcmp(&fs.xf[i],&pr[0].xf[i],sizeof(Xf))!=0||fs.vis[i]!=pr[0].vis[i];if(f%std::max(1,lastF/8)==0||f>=lastF)pr.push_back(fs);}
     R.init(S,pr,dm);}
-  Denoiser dn;std::string dir=str("dir","."),mp4=str("mp4",""),outN=str("out",("out_"+id+".png").c_str());if(seq&&mp4.empty())mkdir(dir.c_str(),0755);
-  FILE*pipe=nullptr;if(!mp4.empty()){std::string cmd="ffmpeg -v error -y -f rawvideo -pix_fmt rgb24 -s "+std::to_string(P.W)+"x"+std::to_string(P.H)+" -r "+std::to_string(FPS)+" -i - -vf scale=out_color_matrix=bt709:out_range=tv -c:v libx264 -preset "+str("x264","fast")+" -crf "+str("crf","12")+" -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -movflags +faststart '"+mp4+"'";pipe=popen(cmd.c_str(),"w");if(!pipe){puts("cannot start ffmpeg");return 1;}}
+  Denoiser dn;std::string dir=str("dir","."),mp4=str("mp4",""),outN=str("out",("out_"+id+".png").c_str());if(seq&&mp4.empty())makeDir(dir.c_str());
+  FILE*pipe=nullptr;if(!mp4.empty()){std::string cmd="ffmpeg -v error -y -f rawvideo -pix_fmt rgb24 -s "+std::to_string(P.W)+"x"+std::to_string(P.H)+" -r "+std::to_string(FPS)+" -i - -vf scale=out_color_matrix=bt709:out_range=tv -c:v libx264 -preset "+str("x264","fast")+" -crf "+str("crf","12")+" -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -movflags +faststart " VF_Q+mp4+VF_Q;pipe=popen(cmd.c_str(),VF_POPEN_W);if(!pipe){puts("cannot start ffmpeg");return 1;}}
   // rings
   std::map<int,std::unique_ptr<FrameBuf>> nb;std::vector<std::unique_ptr<FrameBuf>> freeB;std::map<int,std::unique_ptr<ImgF>> dc;std::vector<std::unique_ptr<ImgF>> freeI;double tT=0,tO=0,tG=0,tA=0,tP=0,tW=0;int nT=0;
   auto noisy=[&](int f)->FrameBuf&{auto&p=nb[f];if(!p){if(freeB.size()){p=std::move(freeB.back());freeB.pop_back();}else{p.reset(new FrameBuf);p->alloc(P.W,P.H);}auto t0=clk::now();p->f=f;capture(f,timeOf(f),p->st);p->cam=p->st.cam;p->spp=P.spp;
@@ -50,5 +54,5 @@ int main(int c,char**v){std::string id=c>1?v[1]:"";std::map<std::string,std::str
     for(auto it=nb.begin();it!=nb.end();)if(it->first<=f-P.R-P.R2&&it->first<f){if(it->second)freeB.push_back(std::move(it->second));it=nb.erase(it);}else ++it;
     if(P.verbose)printf("frame %d t=%.3f %.2fs (cpu %.1fs) %s\n",f,cur.st.t,since(tf),cpuTime()-cf,pipe?"":fn.c_str());fflush(stdout);T0+=since(tf);}
   if(pipe)if(pclose(pipe)){puts("ffmpeg failed");return 1;}
-  rusage ru;getrusage(RUSAGE_SELF,&ru);int n=f1-f0+1;printf("total %.1fs, %.2fs/frame wall, %.1f cpu-s/frame | per output frame: trace %.2f (%d noisy frames) temporal %.2f oidn %.2f taa %.2f post %.2f write %.2f | peak RAM %.2f GB\n",since(w0),since(w0)/n,(cpuTime()-c0)/n,tT/n,nT,tG/n,tO/n,tA/n,tP/n,tW/n,ru.ru_maxrss/1048576.);fflush(stdout);
+  int n=f1-f0+1;printf("total %.1fs, %.2fs/frame wall, %.1f cpu-s/frame | per output frame: trace %.2f (%d noisy frames) temporal %.2f oidn %.2f taa %.2f post %.2f write %.2f | peak RAM %.2f GB\n",since(w0),since(w0)/n,(cpuTime()-c0)/n,tT/n,nT,tG/n,tO/n,tA/n,tP/n,tW/n,peakRamGB());fflush(stdout);
   _exit(0);} // skip slow teardown

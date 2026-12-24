@@ -3,6 +3,7 @@
 #include "vf.h"
 #include <embree4/rtcore.h>
 #include "avx512_compat.h"
+#include "win_compat.h"
 #include <memory>
 #include <cstring>
 #include <chrono>
@@ -14,8 +15,8 @@ using clk=std::chrono::steady_clock;
 inline double since(clk::time_point a){return std::chrono::duration<double>(clk::now()-a).count();}
 double cpuTime();
 // uninitialised aligned array (first touch happens in the parallel loops)
-template<class T> struct Buf{ T*p=nullptr; size_t n=0; Buf(){} Buf(const Buf&)=delete; Buf&operator=(const Buf&)=delete; ~Buf(){free(p);}
-  void alloc(size_t m){ if(m==n)return; free(p); p=(T*)aligned_alloc(64,(m*sizeof(T)+127)/64*64); n=m; } void zero(){memset((void*)p,0,n*sizeof(T));}
+template<class T> struct Buf{ T*p=nullptr; size_t n=0; Buf(){} Buf(const Buf&)=delete; Buf&operator=(const Buf&)=delete; ~Buf(){alignedFree(p);}
+  void alloc(size_t m){ if(m==n)return; alignedFree(p); p=(T*)alignedAlloc(64,(m*sizeof(T)+127)/64*64); n=m; } void zero(){memset((void*)p,0,n*sizeof(T));}
   T&operator[](size_t i){return p[i];} const T&operator[](size_t i)const{return p[i];} };
 constexpr uint32_t NONE=0xffffffffu;
 struct Params{ int W=360,H=640; int aa=4, spp=2, nee=2, bounces=3; int R=0, R2=0; int oidnQ=1; /*0 fast 1 balanced 2 high*/ bool denoise=true, fog=true, dof=true, mblur=true; float rr=1.6f, despike=2.5f, ao=.5f, giClamp=4.f; int fogM=6; std::string dbg; int verbose=1; bool lod=true, taa=true, adapt=true, sortGI=false; float shutter=.5f; };
