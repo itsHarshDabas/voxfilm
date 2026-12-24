@@ -27,6 +27,21 @@ static void useHugePages(){FILE*f=fopen("/proc/self/maps","r");if(!f)return;stru
   #pragma omp parallel for schedule(dynamic,1)
   for(size_t i=0;i<w.size();i++){madvise((void*)w[i].a,w[i].b-w[i].a,14/*MADV_HUGEPAGE*/);madvise((void*)w[i].a,w[i].b-w[i].a,25/*MADV_COLLAPSE*/);}}
 #endif
+// ---- set-up shared with the GPU renderer
+// region covered by the sun shadow map: what the camera can see (<=34 blocks) over the whole shot, inside the scene bounds
+void sunRegion(const std::vector<FrameState>&probe,V3 bbLo,V3 bbHi,V3&smC,float&smR){V3 lo(1e9f),hi(-1e9f);for(auto&p:probe)for(int k=0;k<5;k++){V3 q=p.cam.o;if(k<4)q=q+p.cam.dir(k&1?p.cam.W:0,k&2?p.cam.H:0)*34.f;for(int a=0;a<3;a++){lo[a]=std::min(lo[a],q[a]);hi[a]=std::max(hi[a],q[a]);}}
+   for(int a=0;a<3;a++){lo[a]=std::max(lo[a],bbLo[a]);hi[a]=std::min(hi[a],bbHi[a]);if(lo[a]>hi[a])lo[a]=hi[a]=(lo[a]+hi[a])*.5f;}smC=(lo+hi)*.5f;smR=std::max(1.f,length(hi-lo)*.5f);}
+// tileable noise for fog density
+void fogNoiseTable(Buf<uint8_t>&noise){noise.alloc(68*64*64+64);
+  #pragma omp parallel for
+  for(int z=0;z<64;z++)for(int y=0;y<64;y++)for(int x=0;x<64;x++){float a=.5f,r=0,nn=0;for(int o=0;o<3;o++){int per=8<<o;float fx=x*per/64.f,fy=y*per/64.f,fz=z*per/64.f;int ix=fx,iy=fy,iz=fz;float u=fx-ix,v=fy-iy,w=fz-iz;u=u*u*(3-2*u);v=v*v*(3-2*v);w=w*w*(3-2*w);float acc=0;for(int k=0;k<8;k++){float h=h01(hash3((ix+(k&1))%per,(iy+(k>>1&1))%per,(iz+(k>>2))%per,77+o));acc+=h*((k&1)?u:1-u)*((k&2)?v:1-v)*((k&4)?w:1-w);}r+=a*acc;nn+=a;a*=.5f;}uint8_t q=(uint8_t)(clampf((r/nn-.5f)*1.7f+.5f,0,1)*255);noise[(z*64+y)*68+x]=q;if(x<4)noise[(z*64+y)*68+64+x]=q;}}
+void gatherLights(const FrameState&f,std::vector<LightRT>&L){L.clear();for(size_t i=0;i<f.lights.size();i++){auto&l=f.lights[i];if(!l.on||lum(l.power)<=0)continue;LightRT r;r.idx=i;r.type=l.type;r.pos=l.pos;r.dir=normalize(l.dir);r.radius=std::max(l.radius,1e-4f);r.power=l.power;r.lumP=lum(l.power);r.cosIn=l.cosIn;r.cosOut=std::min(l.cosOut,l.cosIn-1e-3f);r.volume=l.volume;r.sinA=std::sin(std::min(l.radius,1.5f));r.sm=nullptr;L.push_back(r);}
+  if(L.size()>64){std::partial_sort(L.begin(),L.begin()+64,L.end(),[](const LightRT&a,const LightRT&b){return a.lumP>b.lumP;});L.resize(64);}}
+ShadowMap mapLayout(const LightRT&l,const Params&P,V3 smC,float smR){bool big=P.H>=1000;ShadowMap k;if(l.type==L_SUN){k.kind=1;k.n=big?2048:1024;k.Z=l.dir;V3 u=std::fabs(k.Z.y)>.99f?V3(1,0,0):V3(0,1,0);k.X=normalize(cross(u,k.Z));k.Y=cross(k.Z,k.X);k.ext=smR;k.pos=smC-k.Z*(smR+60);}
+    else if(l.type==L_SPOT&&l.cosOut>.35f){k.kind=3;k.n=big?1024:512;k.Z=l.dir;V3 u=std::fabs(k.Z.y)>.99f?V3(1,0,0):V3(0,1,0);k.X=normalize(cross(u,k.Z));k.Y=cross(k.Z,k.X);k.tanA=std::sqrt(1-l.cosOut*l.cosOut)/l.cosOut*1.05f;k.pos=l.pos;}
+    else{k.kind=2;k.n=big?512:320;k.pos=l.pos;}
+  return k;}
+void fogGrid(const Params&P,Fog&F){int div=P.H>=1500?6:P.H>=900?4:3;F.nx=std::max(16,(P.W+div-1)/div);F.ny=std::max(28,(P.H+div-1)/div);F.nz=80;F.ln=std::log(F.zf/F.zn);}
 void SceneRT::init(Scene&s,const std::vector<FrameState>&probe,const std::vector<uint8_t>&dynMask){S=&s;auto t0=clk::now();dev=rtcNewDevice(getenv("VF_EMB")?getenv("VF_EMB"):nullptr);int bq=getenv("VF_BQ")?atoi(getenv("VF_BQ")):1,sfl=getenv("VF_SF")?atoi(getenv("VF_SF")):0,tq=getenv("VF_TQ")?atoi(getenv("VF_TQ")):1;size_t nm=s.meshes.size();ms.resize(nm);mrad.resize(nm);mctr.resize(nm);
   for(size_t i=0;i<nm;i++){auto&m=s.meshes[i];tris+=m.I.size()/3;V3 lo(1e9f),hi(-1e9f);for(auto&p:m.P)for(int k=0;k<3;k++){lo[k]=std::min(lo[k],p[k]);hi[k]=std::max(hi[k],p[k]);}if(m.P.empty())lo=hi=V3(0);mctr[i]=(lo+hi)*.5f;mrad[i]=length(hi-lo)*.5f;}
   // Embree reads 16 bytes per vertex: pad so that shared float3 buffers never read past the end
@@ -55,14 +70,9 @@ void SceneRT::init(Scene&s,const std::vector<FrameState>&probe,const std::vector
       RTCGeometry q=rtcNewGeometry(dev,RTC_GEOMETRY_TYPE_TRIANGLE);rtcSetSharedGeometryBuffer(q,RTC_BUFFER_TYPE_VERTEX,0,RTC_FORMAT_FLOAT3,mP[k].data(),0,12,V);rtcSetSharedGeometryBuffer(q,RTC_BUFFER_TYPE_INDEX,0,RTC_FORMAT_UINT3,mI[k].data(),0,12,T);rtcSetGeometryMask(q,k?2:6);rtcCommitGeometry(q);rtcAttachGeometryByID(merged,q,k);rtcReleaseGeometry(q);mt+=T;}
     rtcCommitScene(merged);RTCGeometry q=rtcNewGeometry(dev,RTC_GEOMETRY_TYPE_INSTANCE);rtcSetGeometryInstancedScene(q,merged);Xf id;rtcSetGeometryTransform(q,0,RTC_FORMAT_FLOAT3X4_COLUMN_MAJOR,&id);rtcSetGeometryMask(q,7);rtcCommitGeometry(q);MERGED=(uint32_t)n;rtcAttachGeometryByID(topL,q,MERGED);rtcReleaseGeometry(q);}
   rtcCommitScene(stat);if(!getenv("VF_NOHP")){auto th=clk::now();useHugePages();if(getenv("VF_HP"))printf("hugepages %.2fs\n",since(th));}
-  // region covered by the sun shadow map: what the camera can see (<=34 blocks) over the whole shot, inside the scene bounds
-  {V3 lo(1e9f),hi(-1e9f);for(auto&p:probe)for(int k=0;k<5;k++){V3 q=p.cam.o;if(k<4)q=q+p.cam.dir(k&1?p.cam.W:0,k&2?p.cam.H:0)*34.f;for(int a=0;a<3;a++){lo[a]=std::min(lo[a],q[a]);hi[a]=std::max(hi[a],q[a]);}}
-   for(int a=0;a<3;a++){lo[a]=std::max(lo[a],bbLo[a]);hi[a]=std::min(hi[a],bbHi[a]);if(lo[a]>hi[a])lo[a]=hi[a]=(lo[a]+hi[a])*.5f;}smC=(lo+hi)*.5f;smR=std::max(1.f,length(hi-lo)*.5f);}
+  sunRegion(probe,bbLo,bbHi,smC,smR);
   sm.resize(std::max(s.lights.size(),probe[0].lights.size()));
-  // tileable noise for fog density
-  noise.alloc(68*64*64+64);
-  #pragma omp parallel for
-  for(int z=0;z<64;z++)for(int y=0;y<64;y++)for(int x=0;x<64;x++){float a=.5f,r=0,nn=0;for(int o=0;o<3;o++){int per=8<<o;float fx=x*per/64.f,fy=y*per/64.f,fz=z*per/64.f;int ix=fx,iy=fy,iz=fz;float u=fx-ix,v=fy-iy,w=fz-iz;u=u*u*(3-2*u);v=v*v*(3-2*v);w=w*w*(3-2*w);float acc=0;for(int k=0;k<8;k++){float h=h01(hash3((ix+(k&1))%per,(iy+(k>>1&1))%per,(iz+(k>>2))%per,77+o));acc+=h*((k&1)?u:1-u)*((k&2)?v:1-v)*((k&4)?w:1-w);}r+=a*acc;nn+=a;a*=.5f;}uint8_t q=(uint8_t)(clampf((r/nn-.5f)*1.7f+.5f,0,1)*255);noise[(z*64+y)*68+x]=q;if(x<4)noise[(z*64+y)*68+64+x]=q;}
+  fogNoiseTable(noise);
   printf("scene: %zu meshes, %zu unique tris (GI proxies %zu, flattened %zu), %zu instances (%d moving), %zu lights, %zu mats, build %.2fs\n",nm,tris,lt,mt,n,dynN,s.lights.size(),s.mats.size(),since(t0));fflush(stdout);}
 void SceneRT::setInst(size_t i){auto&I=S->inst[i];rtcSetGeometryTransform(g[i],0,RTC_FORMAT_FLOAT3X4_COLUMN_MAJOR,&cur[i]);unsigned mk=curVis[i]?((I.camVisible?1:0)|2|(I.shadow?4:0)):0;rtcSetGeometryMask(g[i],mk);rtcCommitGeometry(g[i]);if(gl[i]){rtcSetGeometryTransform(gl[i],0,RTC_FORMAT_FLOAT3X4_COLUMN_MAJOR,&cur[i]);rtcSetGeometryMask(gl[i],mk);rtcCommitGeometry(gl[i]);}}
 void SceneRT::setFrame(FrameState&f,const Params&P){fs=&f;auto t0=clk::now();size_t n=cur.size();bool dirty=!L.size()&&!fog.nx,lateDyn=false;static bool first=true;if(first){dirty=true;first=false;}
@@ -70,8 +80,7 @@ void SceneRT::setFrame(FrameState&f,const Params&P){fs=&f;auto t0=clk::now();siz
       if(gd[i]){rtcSetGeometryTransform(gd[i],0,RTC_FORMAT_FLOAT3X4_COLUMN_MAJOR,&cur[i]);rtcSetGeometryMask(gd[i],curVis[i]?4:0);rtcCommitGeometry(gd[i]);}}}
   if(lateDyn){static bool w=false;if(!w){w=true;printf("note: an instance not detected as moving did move; its fog shadow stays static\n");}}
   if(dirty){rtcCommitScene(top);rtcCommitScene(dyn);if(lod)rtcCommitScene(topL);}tTop=since(t0);t0=clk::now();
-  sm.resize(std::max(sm.size(),f.lights.size()));L.clear();for(size_t i=0;i<f.lights.size();i++){auto&l=f.lights[i];if(!l.on||lum(l.power)<=0)continue;LightRT r;r.idx=i;r.type=l.type;r.pos=l.pos;r.dir=normalize(l.dir);r.radius=std::max(l.radius,1e-4f);r.power=l.power;r.lumP=lum(l.power);r.cosIn=l.cosIn;r.cosOut=std::min(l.cosOut,l.cosIn-1e-3f);r.volume=l.volume;r.sinA=std::sin(std::min(l.radius,1.5f));r.sm=nullptr;L.push_back(r);}
-  if(L.size()>64){std::partial_sort(L.begin(),L.begin()+64,L.end(),[](const LightRT&a,const LightRT&b){return a.lumP>b.lumP;});L.resize(64);}
+  sm.resize(std::max(sm.size(),f.lights.size()));gatherLights(f,L);
   ls.n=L.size();for(int i=0;i<64;i++){bool on=i<ls.n;const LightRT l=on?L[i]:LightRT{0,L_SPHERE,V3(0),V3(0,-1,0),.1f,V3(0),0,-2,-3,0,0,nullptr};bool sun=l.type==L_SUN;ls.x[i]=l.pos.x;ls.y[i]=l.pos.y;ls.z[i]=l.pos.z;ls.dx[i]=l.dir.x;ls.dy[i]=l.dir.y;ls.dz[i]=l.dir.z;ls.r[i]=l.radius;ls.r2[i]=l.radius*l.radius;ls.lp[i]=l.lumP;ls.cOut[i]=l.type==L_SPOT?l.cosOut:-3;ls.iCone[i]=l.type==L_SPOT?1/(l.cosIn-l.cosOut):1;ls.sun[i]=sun;ls.sA[i]=l.sinA;}
   maps(P);for(auto&l:L){auto&m=sm[l.idx];l.sm=m.valid?&m:nullptr;}tSM=since(t0);t0=clk::now();
   if(P.fog&&f.env.fog>0)fogVolume(P);else fog.on=false;tFog=since(t0);}
@@ -85,10 +94,8 @@ static void castMap(RTCScene sc,const ShadowMap&m,std::vector<float>&out,float t
   for(int by=0;by<n;by+=4)for(int bx=0;bx<n;bx+=4){alignas(64) RTCRay16 r;alignas(64) int v[16];alignas(64) RTCRayHit16 h;for(int k=0;k<16;k++){int x=bx+(k&3),y=by+(k>>2);float u=(x+.5f)/n,w=(y+.5f)/n;V3 O=m.pos,D;if(m.kind==1){O=O+m.X*((u*2-1)*m.ext)+m.Y*((w*2-1)*m.ext);D=m.Z;}else if(m.kind==2)D=octDir(u,w);else D=normalize(m.Z+m.X*((u*2-1)*m.tanA)+m.Y*((w*2-1)*m.tanA));
       v[k]=(x<n&&y<n)?-1:0;h.ray.org_x[k]=O.x;h.ray.org_y[k]=O.y;h.ray.org_z[k]=O.z;h.ray.dir_x[k]=D.x;h.ray.dir_y[k]=D.y;h.ray.dir_z[k]=D.z;h.ray.tnear[k]=tn;h.ray.tfar[k]=1e6f;h.ray.time[k]=0;h.ray.mask[k]=4;h.ray.id[k]=0;h.ray.flags[k]=0;h.hit.geomID[k]=NONE;h.hit.instID[0][k]=NONE;}
     RTCIntersectArguments a;rtcInitIntersectArguments(&a);a.flags=RTC_RAY_QUERY_FLAG_COHERENT;rtcIntersect16(v,sc,&h,&a);for(int k=0;k<16;k++){int x=bx+(k&3),y=by+(k>>2);if(x<n&&y<n)out[(size_t)y*n+x]=h.ray.tfar[k];}}}
-void SceneRT::maps(const Params&P){bool big=P.H>=1000;for(auto&l:L){auto&src=fs->lights[l.idx];auto&m=sm[l.idx];if(!src.shadowMap||!P.fog){m.valid=false;continue;}
-    ShadowMap k;if(l.type==L_SUN){k.kind=1;k.n=big?2048:1024;k.Z=l.dir;V3 u=std::fabs(k.Z.y)>.99f?V3(1,0,0):V3(0,1,0);k.X=normalize(cross(u,k.Z));k.Y=cross(k.Z,k.X);k.ext=smR;k.pos=smC-k.Z*(smR+60);}
-    else if(l.type==L_SPOT&&l.cosOut>.35f){k.kind=3;k.n=big?1024:512;k.Z=l.dir;V3 u=std::fabs(k.Z.y)>.99f?V3(1,0,0):V3(0,1,0);k.X=normalize(cross(u,k.Z));k.Y=cross(k.Z,k.X);k.tanA=std::sqrt(1-l.cosOut*l.cosOut)/l.cosOut*1.05f;k.pos=l.pos;}
-    else{k.kind=2;k.n=big?512:320;k.pos=l.pos;}
+void SceneRT::maps(const Params&P){for(auto&l:L){auto&src=fs->lights[l.idx];auto&m=sm[l.idx];if(!src.shadowMap||!P.fog){m.valid=false;continue;}
+    ShadowMap k=mapLayout(l,P,smC,smR);
     bool re=!m.valid||m.stat.empty()||k.kind!=m.kind||k.n!=m.n||length(k.pos-m.pos)>1e-4f||length(k.Z-m.Z)>1e-5f||std::fabs(k.tanA-m.tanA)>1e-4f;float tn=l.type==L_SUN?0:.02f;
     if(re){std::vector<float> a,b;a.swap(m.stat);b.swap(m.d);m=std::move(k);m.stat.swap(a);m.d.swap(b);castMap(stat,m,m.stat,tn);m.d=m.stat;m.valid=true;}
     if(dynN){static thread_local std::vector<float> dd;castMap(dyn,m,dd,tn);m.d.resize(dd.size());for(size_t i=0;i<dd.size();i++)m.d[i]=std::min(dd[i],m.stat[i]);}}}
@@ -111,7 +118,7 @@ static inline F16 smVis16(const ShadowMap&m,F16 px,F16 py,F16 pz,float bias){F16
   int n=m.n;F16 x=_mm512_min_ps(_mm512_max_ps(u*S1(n)-S1(.5f),S1(0)),S1(n-1.01f)),y=_mm512_min_ps(_mm512_max_ps(v*S1(n)-S1(.5f),S1(0)),S1(n-1.01f));I16 ix=_mm512_cvttps_epi32(x),iy=_mm512_cvttps_epi32(y);F16 a=x-_mm512_cvtepi32_ps(ix),b=y-_mm512_cvtepi32_ps(iy);dist=dist-S1(bias);I16 i0=_mm512_add_epi32(_mm512_mullo_epi32(iy,_mm512_set1_epi32(n)),ix);const float*D=m.d.data();
   auto G=[&](int o){F16 s=_mm512_mask_i32gather_ps(S1(1e9f),ok,_mm512_add_epi32(i0,_mm512_set1_epi32(o)),D,4);return _mm512_maskz_mov_ps(_mm512_cmp_ps_mask(s,dist,_CMP_GT_OQ),S1(1));};
   F16 s0=G(0),s1=G(1),s2=G(n),s3=G(n+1);s0=fma(s1-s0,a,s0);s2=fma(s3-s2,a,s2);return fma(s2-s0,b,s0);}
-void SceneRT::fogVolume(const Params&P){const Env&e=fs->env;const Cam&c=fs->cam;Fog&F=fog;F.on=true;int div=P.H>=1500?6:P.H>=900?4:3;F.nx=std::max(16,(P.W+div-1)/div);F.ny=std::max(28,(P.H+div-1)/div);F.nz=80;F.ln=std::log(F.zf/F.zn);
+void SceneRT::fogVolume(const Params&P){const Env&e=fs->env;const Cam&c=fs->cam;Fog&F=fog;F.on=true;fogGrid(P,F);
   F.S.alloc((size_t)F.nx*F.ny*(F.nz+1)*4);const int nx=F.nx,ny=F.ny,nz=F.nz;alignas(64) float zb[96+16],z1[96],zd[96],nf[96];for(int k=0;k<112;k++)zb[k]=F.zn*std::exp(F.ln*k/nz);zb[0]=0;for(int k=0;k<96;k++){z1[k]=zb[k+1];zd[k]=z1[k]-zb[k];nf[k]=std::exp(-zd[k]*.6f)*e.fogNoise*2.2f;}
   V3 wind=e.wind*fs->t;const int M=P.fogM;const float bias=.06f;
   struct FL{const LightRT*l;float range;};std::vector<FL> fl;for(auto&l:L)if(l.volume>0){float r=1e9f;if(l.type!=L_SUN)r=std::sqrt(std::max(0.f,l.lumP*l.volume*e.fog*fs->post.exposure/1.2e-4f));if(r>.05f)fl.push_back({&l,r});}

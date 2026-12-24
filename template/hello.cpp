@@ -2,16 +2,10 @@
 //   cp -r template ~/my_video && ./build.sh ~/my_video bin/my_video && ./bin/my_video HELLO t=1 out=hello.png
 #include "chars.h"
 #include "env_kit.h"
+#include "my_mats.h"
 using namespace vf;
 
 namespace {
-// A procedural material: a function evaluated at every ray hit. Units are blocks, colours are linear RGB.
-void clayFn(const Material& m, const ShadeIn& in, Surf& s) {
-  float n = fbm3(in.P * 9.f, 4, in.seed);
-  s.albedo = lerp(m.a, m.b, n) * in.tint;
-  s.rough = m.rough;
-}
-
 // Handles that build() fills in and animate() uses.
 int spinner, lampLight;
 Person villager;
@@ -26,7 +20,7 @@ void build(Scene& S) {
 
   // A mesh and material of your own, placed as a movable instance.
   Material clay;
-  clay.fn = clayFn;
+  clay.fn = mats::clayFn;
   clay.a = {.55f, .16f, .08f};
   clay.b = {.30f, .07f, .04f};
   int clayId = S.addMat(clay);

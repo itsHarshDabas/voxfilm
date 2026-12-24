@@ -3,6 +3,14 @@
 #include "vf.h"
 namespace core {
 using namespace vf;
+// ---- camera
+struct Cam{ V3 o,fw,rt,up; float th=1,asp=1; int W=1,H=1; float focus=1,aperture=0;
+  V3 dir(float px,float py)const{ // un-normalised, |dot(dir,fw)|==1  => P=o+dir*z
+    return fw+rt*((px/W*2-1)*th*asp)+up*((1-py/H*2)*th); }
+  bool proj(V3 P,float&px,float&py,float&z)const{V3 d=P-o;z=dot(d,fw);if(z<1e-3f){px=py=-1e6f;return false;}float iz=1/z;px=(dot(d,rt)*iz/(th*asp)+1)*.5f*W;py=(1-dot(d,up)*iz/th)*.5f*H;return true;} };
+inline uint32_t packN(V3 n,float r){auto q=[](float x){return (uint32_t)(clampf(x*.5f+.5f,0,1)*255+.5f);};return q(n.x)|q(n.y)<<8|q(n.z)<<16|(uint32_t)(clampf(r,0,1)*255+.5f)<<24;}
+inline V3 unpackN(uint32_t u){return V3((u&255)/127.5f-1,(u>>8&255)/127.5f-1,(u>>16&255)/127.5f-1);}
+// ---- surfaces
 struct SP{ V3 P,Ng,N,V; V3 A,F0; float rough,coat,sss,NoV; V3 emit; float eps; };
 struct Rng{uint32_t s;float operator()(){s=hashu(s+0x9e3779b9u);return h01(s);}};
 inline float fr(float x){return x-std::floor(x);}

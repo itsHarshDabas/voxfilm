@@ -21,11 +21,6 @@ template<class T> struct Buf{ T*p=nullptr; size_t n=0; Buf(){} Buf(const Buf&)=d
   T&operator[](size_t i){return p[i];} const T&operator[](size_t i)const{return p[i];} };
 constexpr uint32_t NONE=0xffffffffu;
 struct Params{ int W=360,H=640; int aa=4, spp=2, nee=2, bounces=3; int R=0, R2=0; int oidnQ=1; /*0 fast 1 balanced 2 high*/ bool denoise=true, fog=true, dof=true, mblur=true; float rr=1.6f, despike=2.5f, ao=.5f, giClamp=4.f; int fogM=6; std::string dbg; int verbose=1; bool lod=true, taa=true, adapt=true, sortGI=false; float shutter=.5f; };
-// ---- camera
-struct Cam{ V3 o,fw,rt,up; float th=1,asp=1; int W=1,H=1; float focus=1,aperture=0;
-  V3 dir(float px,float py)const{ // un-normalised, |dot(dir,fw)|==1  => P=o+dir*z
-    return fw+rt*((px/W*2-1)*th*asp)+up*((1-py/H*2)*th); }
-  bool proj(V3 P,float&px,float&py,float&z)const{V3 d=P-o;z=dot(d,fw);if(z<1e-3f){px=py=-1e6f;return false;}float iz=1/z;px=(dot(d,rt)*iz/(th*asp)+1)*.5f*W;py=(1-dot(d,up)*iz/th)*.5f*H;return true;} };
 Cam makeCam(const Camera&,int W,int H);
 // ---- everything animate() may change, captured per frame
 struct FrameState{ int f=0; float t=0; std::vector<Xf> xf; std::vector<uint8_t> vis; std::vector<V3> tint; std::vector<Light> lights; Env env; Post post; Cam cam; };
@@ -37,6 +32,11 @@ struct LightSoA{ int n=0; alignas(64) float x[64],y[64],z[64],dx[64],dy[64],dz[6
 // ---- fog: camera froxels, integrated front to back
 struct Fog{ int nx=0,ny=0,nz=0; float zn=.25f,zf=90,ln=1; Buf<float> S; /*rgb + transmittance at slice boundaries, 4 floats*/ bool on=false;
   void lookup(float u,float v,float z,V3&s,float&t)const; }; // u,v in 0..1
+// ---- set-up shared by the CPU and GPU renderers (core_scene.cpp)
+void sunRegion(const std::vector<FrameState>&probe,V3 bbLo,V3 bbHi,V3&smC,float&smR); // part of the scene the sun shadow map covers: what the camera can see (<=34 blocks) over the whole shot
+void gatherLights(const FrameState&,std::vector<LightRT>&);
+ShadowMap mapLayout(const LightRT&,const Params&,V3 smC,float smR);
+void fogGrid(const Params&,Fog&); void fogNoiseTable(Buf<uint8_t>&);
 // ---- per-frame image buffers
 struct FrameBuf{ int f=-1; int spp=1; FrameState st; Cam cam;
   Buf<half> Ld,Ls;            // demodulated diffuse radiance, specular radiance (3 each)
@@ -44,10 +44,8 @@ struct FrameBuf{ int f=-1; int spp=1; FrameState st; Cam cam;
   Buf<half> T,Sa;             // fog transmittance on the lit surfaces; specular reflectance (denoiser aux only)
   Buf<float> z; Buf<uint32_t> id; Buf<uint32_t> nr; // centre sample: view depth, instance, packed normal(8:8:8)+roughness
   Buf<float> q;               // quarter-res (mean, variance of mean) of lighting luminance, for change detection
-  int qw=0,qh=0; void alloc(int W,int H); };
-struct ImgF{ int f=-1; Buf<float> c; }; // 3 floats / px
-inline uint32_t packN(V3 n,float r){auto q=[](float x){return (uint32_t)(clampf(x*.5f+.5f,0,1)*255+.5f);};return q(n.x)|q(n.y)<<8|q(n.z)<<16|(uint32_t)(clampf(r,0,1)*255+.5f)<<24;}
-inline V3 unpackN(uint32_t u){return V3((u&255)/127.5f-1,(u>>8&255)/127.5f-1,(u>>16&255)/127.5f-1);}
+  int qw=0,qh=0; void alloc(int W,int H); std::shared_ptr<void> dev; /*the same images on the GPU*/ };
+struct ImgF{ int f=-1; Buf<float> c; std::shared_ptr<void> dev; }; // 3 floats / px
 // ---- persistent ray tracing scene
 struct SceneRT{ Scene*S=nullptr; RTCDevice dev=nullptr; std::vector<RTCScene> ms; std::vector<float> mrad; std::vector<V3> mctr; RTCScene top=nullptr,dyn=nullptr,stat=nullptr,topL=nullptr;
   std::vector<Mesh> px; std::vector<const Mesh*> lm; std::vector<RTCScene> msL; std::vector<RTCGeometry> gl; bool lod=true; RTCScene merged=nullptr; std::vector<V3> mP[2]; std::vector<uint32_t> mI[2]; struct MRef{uint32_t inst,prim;}; std::vector<MRef> mR[2]; uint32_t MERGED=0; // simplified proxies for diffuse rays beyond the contact range
