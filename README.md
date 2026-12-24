@@ -1,0 +1,73 @@
+# VOXFILM
+
+A CPU path-traced renderer for animated videos in a dense, high-detail voxel style, plus reusable sets and characters. A video is a set of shots written in C++. The program renders each shot to PNG frames or an MP4.
+
+![Starter shot: a villager beside a barrel at night](docs/hello.png)
+
+## Quick start
+
+Needs Ubuntu 24.04 (or WSL2 with it) on an x86-64 CPU with AVX2. AVX-512 is used when present. No GPU is used.
+
+```bash
+./setup.sh                                          # Embree 4, ffmpeg, Open Image Denoise 2.3.3
+./build.sh template bin/hello                       # about a minute the first time
+./bin/hello HELLO t=1 w=540 out=hello.png           # one still
+./bin/hello HELLO preset=preview mp4=hello.mp4      # quick motion check
+./bin/hello HELLO preset=final mp4=hello_final.mp4  # 1080x1920
+```
+
+## Start a new video
+
+Copy `template/` somewhere else and keep that video's shots there:
+
+```bash
+cp -r template ~/my_video
+./build.sh ~/my_video bin/my_video
+./bin/my_video                                      # with no shot name, lists the shots
+```
+
+Each shot is a `RegShot{id, seconds, build, animate}`. `build` creates everything once. `animate(scene, t)` moves instances, lights and the camera. It must depend only on `t`, because frames are also rendered out of order and in chunks. Meshes cannot change after `build`.
+
+## What is in here
+
+| Path | Contents |
+|---|---|
+| `engine/vf.h` | The scene API: math, meshes, materials, lights, fog, camera, post, shots. Read this first. |
+| `engine/core_*.cpp` | Path tracing, shadow maps and fog, temporal filtering, denoising, post |
+| `engine/avx512_compat.h` | Runs the 16-wide code on CPUs without AVX-512 |
+| `kits/env*` | Block and prop library; ready-made street, bedroom, cave mouth and cave interior sets |
+| `kits/chars*` | Poseable villagers and the "Listener" monster (with arm and leg IK) |
+| `template/` | A small commented shot to copy |
+| `examples/` | Test shots for the engine, blocks and props: `./build.sh && ./bin/render` |
+| `tests/smoke.sh` | Builds the template and renders a few low-resolution frames |
+
+The engine does multi-bounce global illumination, soft area-light shadows, extra ambient occlusion, volumetric fog with light shafts, depth of field, motion blur and bloom. Textures are procedural functions evaluated at each hit; there are no image files.
+
+`kits/env.h` lists the set builders and `kits/chars.h` the character controls. Props are placed by name with `envk::Kit::put`; the names are in the `Reg` lines of `kits/env_blocks.cpp` and `kits/env_props.cpp`.
+
+## Options
+
+Pass options as `key=value`. The full list is at the top of `engine/core.cpp`.
+
+| Option | Meaning |
+|---|---|
+| `t=1.5` | Time of a still, in seconds |
+| `f0=0 f1=47` | Frame range (24 fps) |
+| `w=1080 h=1920` | Size; height defaults to 16:9 portrait. For landscape use `w=1920 h=1080`. |
+| `preset=preview\|final` | Speed or quality |
+| `spp= aa= bounces=` | Samples and light bounces |
+| `mp4=x.mp4` or `dir=frames` | Video or PNG frames |
+| `v=2` | Timings |
+
+Long shots can be split into frame ranges and rendered separately, with no warm-up frames.
+
+## Limits
+
+- Large sets need memory: a full street still used 8.5 GB at 360x640. Do not run two at once on a 16 GB machine.
+- The frame rate is fixed at 24 fps (`FPS` in `engine/vf.h`).
+- Binaries are built for the machine they are compiled on, so rebuild on each machine. `ARCH=alderlake ./build.sh ...` makes one for CPUs without AVX-512.
+- There is no sound, narration or subtitle tooling here.
+
+## Credits
+
+Ray tracing uses [Embree](https://github.com/RenderKit/embree) and denoising uses [Open Image Denoise](https://github.com/RenderKit/oidn). `setup.sh` installs both; neither is included in this repo.
