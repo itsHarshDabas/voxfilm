@@ -47,6 +47,7 @@ inline float h01(uint32_t h){return (h>>8)*(1.f/16777216.f);}
 float noise3(V3 p,uint32_t seed=0);            // smooth value noise 0..1
 float fbm3(V3 p,int oct,uint32_t seed=0);      // 0..1
 #ifdef VF_DEVICE
+#define VF_NOISE inline
 #include "noise.inl"
 #endif
 // ---- lights, environment

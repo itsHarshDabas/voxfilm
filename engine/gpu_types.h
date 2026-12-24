@@ -16,6 +16,8 @@ typedef _Float16 h16;
 VF_FN float fromH(h16 h){return (float)h;}
 VF_FN h16 toH(float f){return (h16)f;}
 #endif
+// every kernel k<Name>(x,y) in gpu_kernels.h
+#define VF_KERNELS(X) X(ShadowMap) X(Fog) X(Light) X(Finish) X(Stat1) X(Stat2) X(Gather) X(Aux) X(Composite) X(Taa)
 constexpr uint32_t GNONE=0xffffffffu;
 constexpr int GCHUNK=4;   // light samples per pixel per launch
 constexpr int GWIN=33;    // most frames the temporal filters can look at
@@ -26,7 +28,7 @@ struct GLight{ int type; V3 pos,dir; float radius; V3 power; float lumP,cosIn,co
 struct GMap{ int kind,n; V3 pos,X,Y,Z; float ext,tanA,tn; float*d; };
 struct GFrame{ h16*Ld,*Ls,*A,*Nr,*E,*T,*Sa; float*z; uint32_t*id,*nr; float*q; const GInst*inst; const float*img; Cam cam; int f,spp; float w; }; // one frame's images; same layout as FrameBuf
 struct GHit{ uint32_t inst,prim; float u,v,t; };
-struct GParams{ unsigned long long top; int W,H,qw,qh; int aa,nee,bounces,adapt; float rr,ao,giClamp,despike; int p0,pn; float t,expo,fogRange; Env env;
+struct GParams{ unsigned long long top; int W,H,qw,qh,y0; int aa,nee,bounces,adapt; float rr,ao,giClamp,despike; int p0,pn; float t,expo; Env env;
   GFrame cur,win[GWIN]; int nWin,nL,nMat,fogM; const GMesh*mesh; const GMat*mat; const GLight*L; const GMap*maps; GMap sm;
   int fx,fy,fz,fogOn; float zn,zf,ln; float*fogS; const uint8_t*noise; V3*accD,*accS; float*tmp,*img,*out,*aux,*nrm; };
 }

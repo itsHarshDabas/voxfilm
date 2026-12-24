@@ -13,6 +13,8 @@ double peakRamGB();          // win_compat.cpp
 void*dllOpen(const char*);void*dllSym(void*,const char*);
 #else
 #include <cstdlib>
+#include <sys/stat.h>
+inline int makeDir(const char*p){return mkdir(p,0755);}
 #define VF_Q "'"
 #define VF_POPEN_W "w"
 inline void*alignedAlloc(size_t a,size_t n){return aligned_alloc(a,n);}

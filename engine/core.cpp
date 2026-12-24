@@ -3,6 +3,7 @@
 //   stills : t=1.5 w=360 spp=16 out=x.png               (single frame, brute-force samples + denoise)
 //   frames : f0=0 f1=119 w=1080 dir=DIR | mp4=seg.mp4   (temporal pipeline; chunks are exact, no warm-up artefacts)
 //   gpu    : gpu=auto (NVIDIA RTX card when there is one, else CPU) | 0 (CPU) | 1 (GPU or stop) | emu (GPU code on the CPU, for tests)
+//   gpu-check : compiles the GPU program with this binary's materials and reports errors; needs no GPU
 //   options: preset=preview|final  spp= aa= nee= bounces= r= r2= oidn=0|1|2 lod=0 (exact GI geometry) fog=0 dof=0 mblur=0 taa=0 denoise=0 ao=.5 clamp=4 temporal=1 (still through the film pipeline) v=2 (timings) crf=12
 //              ex= (exposure multiplier) grain= camx= camy= camz= (camera offset, look-dev only) dbg=albedo|normal|light|fog|count|depth
 #include "core.h"
@@ -14,14 +15,13 @@
 #include <omp.h>
 #ifndef _WIN32
 #include <sys/resource.h>
-#include <sys/stat.h>
-static int makeDir(const char*p){return mkdir(p,0755);}
 static double peakRamGB(){rusage ru;getrusage(RUSAGE_SELF,&ru);return ru.ru_maxrss/1048576.;}
 #endif
 #include <unistd.h>
 using namespace core;
 int main(int c,char**v){std::string id=c>1?v[1]:"";std::map<std::string,std::string> a;for(int i=2;i<c;i++){std::string s=v[i];auto e=s.find('=');if(e==std::string::npos){printf("ignored argument %s (use key=value)\n",v[i]);continue;}a[s.substr(0,e)]=s.substr(e+1);}
   auto num=[&](const char*k,float d){return a.count(k)?(float)atof(a[k].c_str()):d;};auto str=[&](const char*k,const char*d){return a.count(k)?a[k]:std::string(d);};
+  if(id=="gpu-check")return gpuCheck(gpuMaterials());
   Shot*sh=nullptr;for(auto&s:shots())if(s.id==id)sh=&s;if(!sh){puts("shots:");for(auto&s:shots())printf("  %s %.2fs (%d frames)\n",s.id.c_str(),s.dur,(int)std::lround(s.dur*FPS));return 1;}
   bool seq=a.count("f0")||a.count("f1")||a.count("mp4");std::string preset=str("preset",seq?"final":"still");Params P;
   if(preset=="final"){P.aa=8;P.spp=3;P.nee=2;P.bounces=3;P.R=5;P.R2=1;P.oidnQ=0;P.W=1080;}else if(preset=="preview"){P.aa=3;P.spp=2;P.nee=1;P.bounces=2;P.R=2;P.R2=1;P.oidnQ=0;P.W=360;}else{P.aa=12;P.spp=16;P.nee=2;P.bounces=3;P.oidnQ=2;P.W=360;}

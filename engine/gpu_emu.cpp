@@ -12,7 +12,7 @@ struct EmuDevice:GpuDevice{ SceneRT R; Params P; std::vector<MatFn> fns; oidn::D
   void*alloc(size_t n)override{void*p=alignedAlloc(64,(n+63)/64*64);sz[p]=n;mem+=n;return p;} void free(void*p)override{mem-=sz[p];sz.erase(p);alignedFree(p);}
   void upload(void*d,const void*s,size_t n)override{memcpy(d,s,n);} void download(void*d,const void*s,size_t n)override{memcpy(d,s,n);}
   void buildMeshes(const std::vector<GMesh>&,const std::vector<size_t>&)override{}
-  unsigned long long place(FrameState&fs,const GInst*,const std::vector<uint8_t>&)override{R.setFrame(fs,P);return 0;}
+  unsigned long long place(FrameState&fs,const GInst*,const std::vector<uint8_t>&,const std::vector<int>&)override{R.setFrame(fs,P);return 0;}
   void launch(GpuKernel k,int w,int h,GParams&p)override{LP=p;emuTop=R.top;emuFns=&fns;
     #pragma omp parallel for schedule(dynamic,4)
     for(int y=0;y<h;y++)for(int x=0;x<w;x++)switch(k){

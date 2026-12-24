@@ -1,10 +1,9 @@
 // GPU renderer: uploads the scene, then runs each frame as a chain of kernels. Nothing here knows which device runs them.
 #include "gpu.h"
-#include "gpu_types.h"
 #include <cstdio>
 #include <omp.h>
 namespace core {
-struct GpuRenderer::Impl{ std::unique_ptr<GpuDevice> d; std::vector<Instance> inst; std::vector<uint8_t> dyn; V3 smC{0}; float smR=20; GParams p{};
+struct GpuRenderer::Impl{ std::unique_ptr<GpuDevice> d; std::vector<Instance> inst; std::vector<uint8_t> dyn; std::vector<int> meshOf; V3 smC{0}; float smR=20; GParams p{};
   std::vector<GMap> maps; size_t mapCap=0; void*lights=nullptr,*mapTab=nullptr; size_t mapTabN=0; int W=0,H=0; size_t geo=0; double tRender=0,tClean=0,tTaa=0,tFetch=0; int nR=0,nC=0;
   std::vector<std::shared_ptr<void>> keep; std::shared_ptr<void> spare;
   std::shared_ptr<void> make(size_t n){GpuDevice*q=d.get();return std::shared_ptr<void>(q->alloc(std::max<size_t>(n,64)),[q](void*x){q->free(x);});}
@@ -21,7 +20,7 @@ GpuRenderer::GpuRenderer(Scene&S,const std::vector<FrameState>&probe,const std::
   auto&reg=gpuMaterials();std::vector<GMat> mats;for(auto&M:S.mats){GMat g;g.m=M;g.id=-1;g.pad=0;if(M.fn){for(size_t i=0;i<reg.size();i++)if(reg[i].fn==M.fn)g.id=(int)i;if(g.id<0)throw GpuError("a material of this shot has no GPU version. Move its function to a *_mats.h header and list it with VF_MATERIAL, see engine/vf.h");}g.m.fn=nullptr;mats.push_back(g);}
   if(mats.empty()){GMat g;g.id=-1;g.pad=0;mats.push_back(g);}
   if(emulate)I.d=newEmuDevice(reg,S,probe,dynMask,P);else I.d=newCudaDevice(reg);
-  I.inst=S.inst;I.dyn=dynMask;I.W=P.W;I.H=P.H;GParams&p=I.p;p.W=P.W;p.H=P.H;p.qw=(P.W+3)/4;p.qh=(P.H+3)/4;
+  I.inst=S.inst;for(auto&q:I.inst)I.meshOf.push_back(q.mesh<0||q.mesh>=(int)S.meshes.size()?0:q.mesh);I.dyn=dynMask;I.W=P.W;I.H=P.H;GParams&p=I.p;p.W=P.W;p.H=P.H;p.qw=(P.W+3)/4;p.qh=(P.H+3)/4;
   // meshes: one block of memory holding every vertex and index array
   size_t nm=S.meshes.size(),tot=0,tris=0;auto up=[](size_t b){return (b+63)/64*64;};auto each=[&](Mesh&q,auto&&f){size_t n=q.P.size();f(q.P.data(),n*12,0);f(q.N.data(),q.N.size()==n?n*12:0,1);f(q.C.data(),q.C.size()==n?n*12:0,2);f(q.K.data(),q.K.size()==n?n*4:0,3);f(q.I.data(),q.I.size()*4,4);f(q.M.data(),q.M.size()*3>=q.I.size()?q.I.size()/3*2:0,5);};
   for(auto&q:S.meshes){each(q,[&](const void*,size_t b,int){tot+=up(b);});tris+=q.I.size()/3;}char*base=I.own<char>(tot);std::vector<GMesh> gm(nm);std::vector<size_t> nv(nm);size_t at=0;
@@ -45,7 +44,7 @@ void GpuRenderer::render(FrameBuf&fb,const Params&P){auto t0=clk::now();auto&I=*
   size_t n=I.inst.size();std::vector<GInst> gi(n);std::vector<uint8_t> mask(n);
   #pragma omp parallel for schedule(static)
   for(size_t i=0;i<n;i++){const Instance&q=I.inst[i];GInst&o=gi[i];o.xf=s.xf[i];o.inv=inverse(s.xf[i]);o.tint=s.tint[i];o.mesh=q.mesh<0?0:q.mesh;o.seed=q.seed;o.vis=s.vis[i];o.dyn=I.dyn[i];o.pad[0]=o.pad[1]=0;mask[i]=s.vis[i]&&q.mesh>=0?(q.camVisible?1:0)|2|(q.shadow?4:0):0;}
-  I.d->upload((void*)g.inst,gi.data(),n*sizeof(GInst));p.top=I.d->place(s,g.inst,mask);
+  I.d->upload((void*)g.inst,gi.data(),n*sizeof(GInst));p.top=I.d->place(s,g.inst,mask,I.meshOf);
   p.aa=P.aa;p.nee=P.nee;p.bounces=P.bounces;p.adapt=P.adapt;p.rr=P.rr;p.ao=P.ao;p.giClamp=P.giClamp;p.despike=P.despike;p.t=s.t;p.expo=s.post.exposure;p.env=s.env;p.cur=g;p.nWin=0;p.fogOn=P.fog&&s.env.fog>0;
   std::vector<LightRT> L;gatherLights(s,L);std::vector<GLight> gl;std::vector<GMap> gm;
   for(auto&l:L){GLight o;o.type=l.type;o.pos=l.pos;o.dir=l.dir;o.radius=l.radius;o.power=l.power;o.lumP=l.lumP;o.cosIn=l.cosIn;o.cosOut=l.cosOut;o.volume=l.volume;o.sinA=l.sinA;o.idx=l.idx;o.map=-1;
