@@ -1,16 +1,26 @@
 // VOXFILM - shared contract between renderer core, assets and shots.
 // Units: 1.0 = one block (1 m) = 16 texels.  +Y up. Right-handed.  Linear RGB everywhere.
+// The GPU renderer compiles this header and every *_mats.h for the graphics card too (VF_DEVICE), so materials are written once.
 #pragma once
+#ifdef VF_DEVICE
+#include "gpu_std.h"
+#else
 #include <cmath>
 #include <cstdint>
 #include <vector>
 #include <string>
 #include <functional>
 #include <algorithm>
+#define VF_TABLE static const   // for constant lookup tables in material headers
+#endif
 namespace vf {
 constexpr float PI=3.14159265358979f; constexpr float TX=1.f/16.f; constexpr int FPS=24;
-struct V3{ float x=0,y=0,z=0; V3(){} V3(float a):x(a),y(a),z(a){} V3(float a,float b,float c):x(a),y(b),z(c){}
+struct V3{ float x=0,y=0,z=0; constexpr V3(){} constexpr V3(float a):x(a),y(a),z(a){} constexpr V3(float a,float b,float c):x(a),y(b),z(c){}
+#ifdef VF_DEVICE
+  float&operator[](int i){return i==0?x:i==1?y:z;} float operator[](int i)const{return i==0?x:i==1?y:z;} };  // keeps vectors in registers
+#else
   float&operator[](int i){return (&x)[i];} float operator[](int i)const{return (&x)[i];} };
+#endif
 inline V3 operator+(V3 a,V3 b){return{a.x+b.x,a.y+b.y,a.z+b.z};} inline V3 operator-(V3 a,V3 b){return{a.x-b.x,a.y-b.y,a.z-b.z};}
 inline V3 operator*(V3 a,V3 b){return{a.x*b.x,a.y*b.y,a.z*b.z};} inline V3 operator*(V3 a,float s){return{a.x*s,a.y*s,a.z*s};}
 inline V3 operator*(float s,V3 a){return a*s;} inline V3 operator/(V3 a,float s){return a*(1.f/s);} inline V3 operator-(V3 a){return{-a.x,-a.y,-a.z};}
@@ -36,6 +46,16 @@ inline uint32_t hash3(int x,int y,int z,uint32_t s=0){return hashu(uint32_t(x)*7
 inline float h01(uint32_t h){return (h>>8)*(1.f/16777216.f);}
 float noise3(V3 p,uint32_t seed=0);            // smooth value noise 0..1
 float fbm3(V3 p,int oct,uint32_t seed=0);      // 0..1
+#ifdef VF_DEVICE
+#include "noise.inl"
+#endif
+// ---- lights, environment
+enum LightType{ L_SPHERE, L_SUN, L_SPOT };
+struct Light{ LightType type=L_SPHERE; V3 pos,dir{0,-1,0}; float radius=.1f; /*sphere radius, or angular radius (rad) for SUN*/
+  V3 power{1}; /*sphere/spot: radiant intensity (W/sr) ; sun: irradiance*/ float cosIn=.9f,cosOut=.8f; float volume=1; /*fog in-scatter multiplier, 0=skip*/
+  bool shadowMap=true; /*used for fog light shafts*/ bool on=true; };
+struct Env{ V3 zenith{.004f,.007f,.016f},horizon{.012f,.018f,.034f}; float stars=1; V3 moonDir{.3f,.6f,.2f}; float moonSize=.035f; V3 moonCol{0}; /*visible disc radiance*/
+  float fog=.02f, fogHeight=6, fogBase=0; V3 fogAlbedo{.8f,.85f,1}; float fogAniso=.35f; V3 fogAmbient{.004f,.006f,.012f}; float fogNoise=.5f; V3 wind{.15f,0,.05f}; };
 // ---- materials: procedural, evaluated at every hit. No bitmap textures anywhere.
 struct Surf{ V3 albedo{.5f}; V3 N; float rough=.8f; float f0=.04f; float metal=0; V3 emit{0}; float sss=0; float coat=0; };
 struct ShadeIn{ V3 P,N;            // OBJECT space position (blocks) and geometric/smooth normal
@@ -44,16 +64,21 @@ struct ShadeIn{ V3 P,N;            // OBJECT space position (blocks) and geometr
   float t; };                      // time in shot, seconds
 struct Material; using MatFn=void(*)(const Material&,const ShadeIn&,Surf&); // write Surf (N is prefilled; perturb in object space)
 struct Material{ MatFn fn=nullptr; V3 a{.5f},b{.3f},c{.2f}; float rough=.8f,f0=.04f,metal=0,emit=0,p0=0,p1=0,p2=0,p3=0; uint32_t seed=0; };
+// Put materials in a header named *_mats.h (in engine/, kits/ or the shots folder) as inline functions and list each one with
+// VF_MATERIAL(name) at the end, outside any namespace: that is what lets the GPU renderer use them. See kits/env_mats.h.
+#ifdef VF_DEVICE
+#define VF_MATERIAL(fn)
+#else
+struct GpuMat{ MatFn fn; std::string name,file; };
+std::vector<GpuMat>& gpuMaterials();
+struct RegMaterial{ RegMaterial(MatFn f,const char*n,const char*file){for(auto&m:gpuMaterials())if(m.fn==f)return;gpuMaterials().push_back({f,n,file});} };
+#define VF_CAT2(a,b) a##b
+#define VF_CAT(a,b) VF_CAT2(a,b)
+#define VF_MATERIAL(fn) static vf::RegMaterial VF_CAT(vfRegMat_,__COUNTER__)(fn,#fn,__FILE__);
 // ---- geometry
 struct Mesh{ std::vector<V3> P,N; std::vector<uint32_t> I; std::vector<uint16_t> M; /*per-triangle material id*/
   std::vector<V3> C; std::vector<float> K; /*optional per-vertex colour / param*/ };
 struct Instance{ int mesh=-1; Xf xf,prev; uint32_t seed=0; V3 tint{1}; bool visible=true; bool camVisible=true; bool shadow=true; };
-enum LightType{ L_SPHERE, L_SUN, L_SPOT };
-struct Light{ LightType type=L_SPHERE; V3 pos,dir{0,-1,0}; float radius=.1f; /*sphere radius, or angular radius (rad) for SUN*/
-  V3 power{1}; /*sphere/spot: radiant intensity (W/sr) ; sun: irradiance*/ float cosIn=.9f,cosOut=.8f; float volume=1; /*fog in-scatter multiplier, 0=skip*/
-  bool shadowMap=true; /*used for fog light shafts*/ bool on=true; };
-struct Env{ V3 zenith{.004f,.007f,.016f},horizon{.012f,.018f,.034f}; float stars=1; V3 moonDir{.3f,.6f,.2f}; float moonSize=.035f; V3 moonCol{0}; /*visible disc radiance*/
-  float fog=.02f, fogHeight=6, fogBase=0; V3 fogAlbedo{.8f,.85f,1}; float fogAniso=.35f; V3 fogAmbient{.004f,.006f,.012f}; float fogNoise=.5f; V3 wind{.15f,0,.05f}; };
 struct Camera{ V3 pos{0,2,6},target{0,1,0}; float roll=0,fovY=50*PI/180; float focus=0; /*0 = distance to target*/ float aperture=.0f; /*lens radius, blocks*/ };
 struct Post{ float exposure=1, vignette=.35f, grain=.035f, bloom=.06f, fade=1; /*multiplies final image*/ V3 lift{0},gain{1}; float sat=1, contrast=1, chroma=0; };
 struct Scene{ std::vector<Mesh> meshes; std::vector<Material> mats; std::vector<Instance> inst; std::vector<Light> lights; Env env; Camera cam; Post post;
@@ -65,4 +90,5 @@ struct Scene{ std::vector<Mesh> meshes; std::vector<Material> mats; std::vector<
 struct Shot{ std::string id; float dur=3; std::function<void(Scene&)> build; std::function<void(Scene&,float t)> animate; /*pure function of t*/ };
 std::vector<Shot>& shots();                    // registry
 struct RegShot{ RegShot(Shot s){shots().push_back(std::move(s));} };
+#endif
 }

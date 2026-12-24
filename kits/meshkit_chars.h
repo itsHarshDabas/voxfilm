@@ -1,23 +1,17 @@
 // Voxel-chip mesh kit for characters. Every exposed voxel face becomes a bevelled, slightly raised chip (18 triangles).
 // Positions are given in "p" units (1 p = 1/64 block). Watertight across coplanar, convex and concave neighbours.
 #pragma once
-#include "vf.h"
+#include "chars_math.h"
 #include <array>
 namespace vf{ namespace ck{
-constexpr float PX=1.f/64.f;
 constexpr uint8_t GHOST=255;  // occupies space (hides neighbours' faces) but is not meshed itself
 struct Vox{ uint8_t m=0;      // 0 empty, else 1 + index into material table
   V3 c{1};                    // baked colour
   float r=0;                  // chip raise in cells (-.4 .. .5)
   uint32_t g=0;               // group: neighbours sharing a non-zero group fuse into one smooth chip (strands, teeth, planks)
   float gr=.10f; };           // groove depth in cells
-inline float hsh(int a,int b=0,int c=0,uint32_t s=0){return h01(hash3(a,b,c,s));}
-inline float hs(int a,int b=0,int c=0,uint32_t s=0){return hsh(a,b,c,s)*2-1;}
-inline int ifl(float x){return (int)std::floor(x);}
 inline bool in(float x,float a,float b){return x>a&&x<b;}
 inline bool inb(V3 p,V3 a,V3 b){return p.x>a.x&&p.x<b.x&&p.y>a.y&&p.y<b.y&&p.z>a.z&&p.z<b.z;}
-inline float maxc(V3 v){return std::max(v.x,std::max(v.y,v.z));}
-inline V3 vabs(V3 v){return{std::fabs(v.x),std::fabs(v.y),std::fabs(v.z)};}
 inline float sdBox(V3 p,V3 c,V3 h,float r=0){V3 q=vabs(p-c)-h+V3(r);V3 m{std::max(q.x,0.f),std::max(q.y,0.f),std::max(q.z,0.f)};return length(m)+std::min(maxc(q),0.f)-r;}
 struct NoWarp{ V3 operator()(V3 p)const{return p;} };
 template<class F,class W=NoWarp> void voxelize(Mesh&M,V3 lo,V3 hi,float h,F fn,const std::vector<int>&mt,float bevel=.2f,W warp=W(),bool warped=!std::is_same<W,NoWarp>::value){

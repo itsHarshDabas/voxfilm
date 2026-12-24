@@ -1,6 +1,7 @@
 // VOXFILM renderer core - internal header; kits and shots only need vf.h
 #pragma once
 #include "vf.h"
+#include "shade.h"
 #include <embree4/rtcore.h>
 #include "avx512_compat.h"
 #include "win_compat.h"
@@ -62,5 +63,4 @@ void taaGather(std::vector<std::pair<FrameBuf*,ImgF*>>&win,FrameBuf&cur,ImgF&cur
 struct Denoiser{ struct Impl; std::unique_ptr<Impl> m; Denoiser(); ~Denoiser(); void run(ImgF&col,FrameBuf&fb,const Params&,float scale); };
 void postChain(FrameBuf&fb,const FrameState*prev,const FrameState*next,ImgF&col,std::vector<uint8_t>&rgb,const Params&);
 bool writeImage(const std::string&fn,const uint8_t*rgb,int W,int H);
-V3 skyRadiance(const Env&,V3 D,float t,float pix,bool disc); // pix = angular pixel size
 }

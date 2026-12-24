@@ -76,11 +76,7 @@ void SceneRT::setFrame(FrameState&f,const Params&P){fs=&f;auto t0=clk::now();siz
   maps(P);for(auto&l:L){auto&m=sm[l.idx];l.sm=m.valid?&m:nullptr;}tSM=since(t0);t0=clk::now();
   if(P.fog&&f.env.fog>0)fogVolume(P);else fog.on=false;tFog=since(t0);}
 // ------------------------------------------------------------------ shadow maps
-static inline V3 octDir(float u,float v){u=u*2-1;v=v*2-1;V3 d(u,v,1-std::fabs(u)-std::fabs(v));if(d.z<0){float x=d.x;d.x=(1-std::fabs(d.y))*(x>=0?1:-1);d.y=(1-std::fabs(x))*(d.y>=0?1:-1);}return normalize(d);}
-bool ShadowMap::uvd(V3 P,float&u,float&v,float&dist)const{V3 d=P-pos;if(kind==1){u=dot(d,X)/ext*.5f+.5f;v=dot(d,Y)/ext*.5f+.5f;dist=dot(d,Z);}
-  else if(kind==2){dist=length(d);float s=1/(std::fabs(d.x)+std::fabs(d.y)+std::fabs(d.z)+1e-9f);float a=d.x*s,b=d.y*s;if(d.z<0){float x=a;a=(1-std::fabs(b))*(x>=0?1:-1);b=(1-std::fabs(x))*(b>=0?1:-1);}u=a*.5f+.5f;v=b*.5f+.5f;}
-  else{float z=dot(d,Z);if(z<1e-3f)return false;dist=length(d);u=dot(d,X)/(z*tanA)*.5f+.5f;v=dot(d,Y)/(z*tanA)*.5f+.5f;}
-  return u>=0&&v>=0&&u<1&&v<1;}
+bool ShadowMap::uvd(V3 P,float&u,float&v,float&dist)const{return mapUV(*this,P,u,v,dist);}
 float ShadowMap::vis(V3 P,float bias)const{float u,v,z;if(!uvd(P,u,v,z))return 1;z-=bias;float x=u*n-.5f,y=v*n-.5f;int ix=(int)std::floor(x),iy=(int)std::floor(y);float a=x-ix,b=y-iy;int x0=std::max(ix,0),x1=std::min(ix+1,n-1),y0=std::max(iy,0),y1=std::min(iy+1,n-1);
   const float*r0=&d[(size_t)y0*n],*r1=&d[(size_t)y1*n];return (r0[x0]>z)*(1-a)*(1-b)+(r0[x1]>z)*a*(1-b)+(r1[x0]>z)*(1-a)*b+(r1[x1]>z)*a*b;}
 float ShadowMap::visNearest(V3 P,float bias)const{float u,v,z;if(!uvd(P,u,v,z))return 1;return d[(size_t)(int)(v*n)*n+(int)(u*n)]>z-bias?1.f:0.f;}
@@ -142,13 +138,4 @@ void Fog::lookup(float u,float v,float z,V3&s,float&t)const{if(!on){s=V3(0);t=1;
   float x=u*nx-.5f,y=v*ny-.5f;int ix=(int)std::floor(x+.5f),iy=(int)std::floor(y+.5f);float a=x-ix,b=y-iy;float wx[3]={.5f*(.5f-a)*(.5f-a),.75f-a*a,.5f*(.5f+a)*(.5f+a)},wy[3]={.5f*(.5f-b)*(.5f-b),.75f-b*b,.5f*(.5f+b)*(.5f+b)};
   __m128 r=_mm_setzero_ps();for(int j=0;j<3;j++){int yy=std::clamp(iy+j-1,0,ny-1);for(int i=0;i<3;i++){int xx=std::clamp(ix+i-1,0,nx-1);const float*p=&S[((size_t)kz*ny+yy)*nx*4+xx*4];const float*q=p+(size_t)ny*nx*4;__m128 A=_mm_load_ps(p),B=_mm_load_ps(q);A=_mm_fmadd_ps(_mm_sub_ps(B,A),_mm_set1_ps(fz),A);r=_mm_fmadd_ps(A,_mm_set1_ps(wx[i]*wy[j]),r);}}
   alignas(16) float o[4];_mm_store_ps(o,r);s=V3(o[0],o[1],o[2]);t=o[3];}
-// ------------------------------------------------------------------ sky
-V3 skyRadiance(const Env&e,V3 D,float t,float pix,bool disc){float k=std::pow(clampf(1-D.y,0,1),3.f);V3 s=lerp(e.zenith,e.horizon,k);V3 M=normalize(e.moonDir);float cm=dot(D,M),ang=std::acos(clampf(cm,-1,1));float ml=lum(e.moonCol);
-  if(ml>0){float r=ang/std::max(1e-4f,e.moonSize);if(disc){float edge=1-smooth(1-1.5f*pix/e.moonSize,1+1.5f*pix/e.moonSize,r);if(edge>0){V3 u=normalize(cross(V3(0,1,0),M)),v=cross(M,u);float x=dot(D,u)/e.moonSize,y=dot(D,v)/e.moonSize;float q=8;float cx=(std::floor(x*q)+.5f)/q,cy=(std::floor(y*q)+.5f)/q; // pixel-art maria, softly blended with fine relief
-        float a=fbm3(V3(cx*1.6f+3.1f,cy*1.6f,2.3f),3,11),b=fbm3(V3(x*5,y*5,7.7f),3,12);float m=1-.55f*smooth(.45f,.68f,a)-.18f*(b-.3f);float limb=std::sqrt(std::max(0.f,1-r*r*.75f));s=lerp(s,e.moonCol*(m*(.65f+.35f*limb)),edge);}}
-    float gl=std::exp(-r*.9f)*.05f+std::exp(-r*.22f)*.0075f;if(disc)gl*=smooth(.8f,1.15f,r);s+=e.moonCol*gl;}
-  if(disc&&e.stars>0&&D.y>-.05f){ // cube-mapped jittered cells, gaussian profile never thinner than a pixel => no twinkle aliasing
-    V3 a(std::fabs(D.x),std::fabs(D.y),std::fabs(D.z));int f=a.y>=a.x&&a.y>=a.z?1:(a.x>a.z?0:2);float m=a[f];float u=D[(f+1)%3]/m,v=D[(f+2)%3]/m;int face=f*2+(D[f]>0);const float G=46;float gu=(u+1)*G,gv=(v+1)*G;int iu=(int)std::floor(gu),iv=(int)std::floor(gv);float sig=std::max(pix*.75f,.0006f);
-    for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){uint32_t h=hash3(iu+i,iv+j,face,991);if((h&255)>70)continue;float su=(iu+i+h01(hashu(h)))/G-1,sv=(iv+j+h01(hashu(h+1)))/G-1;float du=(u-su)*m,dv=(v-sv)*m;float d2=du*du+dv*dv;if(d2>sig*sig*16)continue;float mag=std::pow(h01(hashu(h+2)),6.f);float amp=.02f+mag*.9f;amp*=1+.25f*std::sin(t*(2+4*h01(hashu(h+3)))+h);float warm=h01(hashu(h+4));V3 c=lerp(V3(.7f,.82f,1),V3(1,.86f,.7f),warm*warm);s+=c*(e.stars*amp*std::exp(-d2/(2*sig*sig))*std::min(1.f,.0012f*.0012f/(sig*sig)*1.5f)*smooth(-.05f,.15f,D.y)*(ang<e.moonSize*1.1f&&ml>0?0.f:1.f));}}
-  return s;}
 }

@@ -16,37 +16,14 @@ struct PT{int i;uint64_t t;PT(int k):i(k),t(__rdtsc()){}~PT(){pc[i]+=__rdtsc()-t
 #else
 #define PR(i)
 #endif
-struct SP{ V3 P,Ng,N,V; V3 A,F0; float rough,coat,sss,NoV; V3 emit; float eps; };
-struct Rng{uint32_t s;float operator()(){s=hashu(s+0x9e3779b9u);return h01(s);}};
-static inline float fr(float x){return x-std::floor(x);}
-static inline V3 onb(V3 n,V3&b){float s=n.z>=0?1.f:-1.f;float a=-1/(s+n.z),c=n.x*n.y*a;b=V3(c,s+n.y*n.y*a,-n.y);return V3(1+s*n.x*n.x*a,s*c,-s*n.x);}
-static inline V3 cosHemi(V3 n,float u,float v){float a=2*PI*u,z=1-2*v,q=std::sqrt(std::max(0.f,1-z*z));V3 d=n+V3(q*std::cos(a),q*std::sin(a),z)*.9995f;return normalize(d);}
-static inline float mx(V3 a){return std::max(a.x,std::max(a.y,a.z));}
-static inline V3 schlick(V3 f0,float c){float k=1-c;k=k*k*k*k*k;return f0+(V3(1)-f0)*k;}
-static inline V3 envBRDF(V3 f0,float r,float nv){float x=1-r,y=-.0275f*r+.0425f,z=-.572f*r+1.04f,w=.022f*r-.04f;float a=std::min(x*x,std::exp2(-9.28f*nv))*x+y;return f0*std::max(0.f,-1.04f*a+z)+V3(std::max(0.f,1.04f*a+w));}
-// material evaluation at a hit; returns false if degenerate
+// fetch the attributes of a hit and shade it
 static inline void evalSurf(const SceneRT&R,uint32_t inst,uint32_t prim,float u,float v,V3 ngo,V3 D,float fp,float t,SP&s,bool lo=false){
   const Instance&I=R.S->inst[inst];const Mesh&m=lo?*R.lm[I.mesh]:R.S->meshes[I.mesh];const uint32_t*id=&m.I[(size_t)prim*3];float w=1-u-v;const V3&p0=m.P[id[0]],&p1=m.P[id[1]],&p2=m.P[id[2]];
   ShadeIn in;in.P=p0*w+p1*u+p2*v;V3 ng=normalize(ngo);if(m.N.size()==m.P.size()){in.N=normalize(m.N[id[0]]*w+m.N[id[1]]*u+m.N[id[2]]*v);}else in.N=ng;
   in.col=m.C.size()==m.P.size()?m.C[id[0]]*w+m.C[id[1]]*u+m.C[id[2]]*v:V3(1);in.cav=m.K.size()==m.P.size()?m.K[id[0]]*w+m.K[id[1]]*u+m.K[id[2]]*v:1.f;
   const Xf&X=R.cur[inst],&iv=R.inv[inst];in.wP=X.p(in.P);in.seed=I.seed;in.tint=R.tint[inst];in.t=t;in.footprint=fp;
   uint32_t mi=prim<m.M.size()?m.M[prim]:0;static const Material dm;const Material&M=mi<R.S->mats.size()?R.S->mats[mi]:dm;
-  Surf q;q.N=in.N;q.rough=M.rough;q.f0=M.f0;q.metal=M.metal;if(M.fn)M.fn(M,in,q);else{q.albedo=M.a*in.tint*in.col;q.emit=M.a*M.emit;}
-  auto nw=[&](V3 n){return normalize(V3(dot(iv.X,n),dot(iv.Y,n),dot(iv.Z,n)));};V3 n=nw(q.N),g=nw(ng);if(dot(g,D)>0)g=-g;if(dot(n,g)<0)n=n-g*(2*dot(n,g));
-  V3 V=-D;float nv=dot(n,V);if(nv<.02f){n=normalize(n+V*(.02f-nv+.01f));nv=std::max(dot(n,V),.01f);}
-  s.P=in.wP;s.Ng=g;s.N=n;s.V=V;s.NoV=nv;V3 al(clampf(q.albedo.x,0,.96f),clampf(q.albedo.y,0,.96f),clampf(q.albedo.z,0,.96f));float me=clampf(q.metal,0,1);s.A=al*(1-me);s.F0=lerp(V3(clampf(q.f0,0,1)),al,me);
-  s.rough=clampf(q.rough,.045f,1);s.coat=clampf(q.coat,0,1);s.sss=clampf(q.sss,0,1);s.emit=q.emit;s.eps=4e-4f+2e-6f*(std::fabs(in.wP.x)+std::fabs(in.wP.y)+std::fabs(in.wP.z));
-  if(!(s.A.x>=0&&s.A.y>=0&&s.A.z>=0))s.A=V3(0);if(!(s.emit.x+s.emit.y+s.emit.z>=0))s.emit=V3(0);if(!(s.N.x*s.N.x<=1.1f))s.N=g;}
-// unshadowed contribution of one light: D = diffuse radiance / albedo, S = specular radiance
-static inline bool lightC(const LightRT&l,const SP&s,V3&D,V3&S,bool spec){V3 Lv;float sinA,sc=1;V3 L;if(l.type==L_SUN){L=-l.dir;Lv=L;sinA=l.sinA;}else{Lv=l.pos-s.P;float d2=dot(Lv,Lv);float r2=l.radius*l.radius;float d=std::sqrt(d2)+1e-9f;L=Lv/d;sinA=std::min(l.radius/d,.95f);sc=1/std::max(d2,r2);
-    if(l.type==L_SPOT){float c=-dot(L,l.dir);if(c<=l.cosOut)return false;sc*=smooth(l.cosOut,l.cosIn,c);}Lv=L;}
-  float nl=dot(s.N,L);if(s.sss<=0&&(nl<=-sinA||dot(s.Ng,L)<=-sinA))return false;V3 E=l.power*sc;float nd=nl>sinA?nl:nl>-sinA?(nl+sinA)*(nl+sinA)/(4*sinA):0;
-  if(s.sss>0){V3 w=V3(.55f,.30f,.22f)*s.sss;V3 o;for(int k=0;k<3;k++){float q=(nl+w[k])/((1+w[k])*(1+w[k]));o[k]=std::max(q,0.f);}float gg=dot(s.Ng,L);if(mx(o)<=0||gg<-.45f)return false;D=E*lerp(V3(nd),o,std::min(1.f,s.sss*1.5f))*(1/PI);}else D=E*(nd/PI);
-  S=V3(0);if(spec&&nd>0){V3 Rf=s.N*(2*dot(s.N,s.V))-s.V;V3 c=Rf*dot(L,Rf)-L;float cl=length(c);V3 Ls=normalize(L+c*std::min(1.f,sinA/std::max(cl,1e-5f)));V3 H=normalize(Ls+s.V);float nh=clampf(dot(s.N,H),0,1),vh=clampf(dot(s.V,H),0,1),nls=std::max(dot(s.N,Ls),.0f);
-    float a=s.rough*s.rough,ap=std::min(1.f,a+sinA*.5f);float a2=ap*ap,dd=nh*nh*(a2-1)+1;float Dg=a2/(PI*dd*dd)*(a/ap)*(a/ap);float k=(s.rough+1)*(s.rough+1)*.125f;float Vt=.25f/((s.NoV*(1-k)+k)*(nls*(1-k)+k));V3 sp=schlick(s.F0,vh)*(Dg*Vt*nls);
-    if(s.coat>0){float ca=.018f,cp=std::min(1.f,ca+sinA*.5f);float c2=cp*cp,ce=nh*nh*(c2-1)+1;float Dc=c2/(PI*ce*ce)*(ca/cp)*(ca/cp);float f=.05f+.95f*std::pow(1-vh,5.f);f*=s.coat;sp=sp*(1-f)+V3(Dc*.25f/std::max(.05f,vh*vh+.02f)*f*nls);D=D*(1-f);}
-    float m=mx(sp);if(m>60)sp=sp*(60/m);S=E*sp;}
-  return true;}
+  shadePoint(M,[](const Material&M,const ShadeIn&in,Surf&q){if(M.fn)M.fn(M,in,q);else plainMaterial(M,in,q);},in,ng,iv,D,s);}
 struct ShRay{V3 o,d;float tn,tf;int px;V3 a,b;};
 struct Path{V3 o,d,thr,R,sf;float ao,fp,pd;int px;bool spec,alive;};
 struct Tile{ std::vector<SP> sp; std::vector<ShRay> sh; std::vector<Path> path; std::vector<int> act; std::vector<uint32_t> ord; std::vector<uint8_t> occ;
@@ -70,10 +47,7 @@ template<class F> static inline void sampleLights(const SceneRT&R,const SP&s,int
   if(W<=1e-9f)return;float th=W*.02f,W2=0;V3 pp=s.P+s.Ng*.05f;int cnt=0;for(int i=0;i<nl;i++){if(w[i]>th)cnt++;}
   if(cnt>1)for(int i=0;i<nl;i++){if(w[i]>th&&R.L[i].sm)w[i]*=.2f+.8f*R.L[i].sm->visNearest(pp,.05f);W2+=w[i];}else W2=W;W=W2;
   float step=W/n,at=xi*step,acc=0;int k=0;for(int i=0;i<nl&&k<n;i++){if(w[i]<=0)continue;acc+=w[i];if(at>=acc)continue;const LightRT&l=R.L[i];float g=step/w[i];V3 D,S;bool ok=lightC(l,s,D,S,spec);while(at<acc&&k<n){int kk=k++;at+=step;if(!ok)continue;
-      float uu=fr(u0+kk*.7548776662f),vv=fr(v0+kk*.5698402910f);float rr=std::sqrt(uu),ph=2*PI*vv;V3 b,d;float tf;if(l.type==L_SUN){V3 t=onb(-l.dir,b);d=normalize(-l.dir+(t*std::cos(ph)+b*std::sin(ph))*(rr*l.sinA));tf=1e6f;}
-      else{V3 Lv=l.pos-s.P;float dd=length(Lv);V3 t=onb(Lv/std::max(dd,1e-6f),b);V3 e=Lv+(t*std::cos(ph)+b*std::sin(ph))*(rr*l.radius);float el=length(e);d=e/std::max(el,1e-6f);tf=std::max(el-l.radius*1.01f,el*.02f);}
-      float gd=dot(d,s.Ng);float tn=0;if(gd<=0){if(s.sss>0)tn=.10f*s.sss;else d=normalize(d+s.Ng*(-2*gd+1e-3f));}
-      ShRay q;q.o=s.P+s.Ng*(gd<=0&&s.sss>0?0:s.eps);q.d=d;q.tn=tn;q.tf=tf;q.a=D*g;q.b=S*g;emit(q,i);}}
+      float uu=fr(u0+kk*.7548776662f),vv=fr(v0+kk*.5698402910f);ShRay q;lightRay(l,s,uu,vv,q.o,q.d,q.tn,q.tf);q.a=D*g;q.b=S*g;emit(q,i);}}
 }
 static void bucketOrder(Tile&T,std::vector<int>&li,int nl){size_t n=T.sh.size();T.ord.resize(n);std::vector<uint32_t>&o=T.ord;static thread_local std::vector<uint32_t> c;c.assign(nl+1,0);for(size_t i=0;i<n;i++)c[li[i]+1]++;for(int i=0;i<nl;i++)c[i+1]+=c[i];for(size_t i=0;i<n;i++)o[c[li[i]]++]=i;}
 static inline void prefetchHits(const SceneRT&R,const unsigned*inst,const unsigned*geom,const unsigned*prim,const int*v,unsigned lo=0){for(int k=0;k<16;k++)if(v[k]&&geom[k]!=NONE){const Mesh&m=lo>>k&1?*R.lm[R.S->inst[inst[k]].mesh]:R.S->meshes[R.S->inst[inst[k]].mesh];_mm_prefetch((const char*)&m.I[(size_t)prim[k]*3],_MM_HINT_T0);if(prim[k]<m.M.size())_mm_prefetch((const char*)&m.M[prim[k]],_MM_HINT_T0);_mm_prefetch((const char*)&R.cur[inst[k]],_MM_HINT_T0);_mm_prefetch((const char*)&R.inv[inst[k]],_MM_HINT_T0);}
@@ -111,13 +85,7 @@ static void renderTile(const SceneRT&R,FrameBuf&fb,const Params&P,int x0,int y0,
     // ---- indirect
     if(P.bounces<1)continue;T.path.clear();T.act.clear();
     for(int px=0;px<np;px++)if(cd[px]>=0){const SP&s=sp[px];int x=x0+px%tw,y=y0+px/tw;uint32_t h=hash3(x,y,29);uint32_t h2=hashu(h),h3=hashu(h2),h4=hashu(h3);float u=fr(h01(h)+fi*.7548776662f),v=fr(h01(h2)+fi*.5698402910f),c=fr(h01(h3)+fi*.4142135623f);
-        Path q;q.px=px;q.thr=V3(1);q.R=V3(0);q.alive=true;q.ao=1;q.fp=0;q.o=s.P+s.Ng*s.eps;V3 eb=envBRDF(s.F0,s.rough,s.NoV);float fc=s.coat*(.05f+.95f*std::pow(1-s.NoV,5.f));float ps=0;
-        if(s.rough<.5f||s.coat>.05f){float ls=(s.rough<.5f?lum(eb):0)+fc,ld=lum(s.A);ps=clampf(ls/(ls+ld+1e-6f),.12f,.9f);if(ls<.012f)ps=0;}
-        if(c<ps){q.spec=true;bool cl=s.coat>.05f&&(s.rough>=.5f||h01(h4+fi*0x9e3779b9u)<fc/(fc+lum(eb)));float a=cl?.018f:s.rough*s.rough; // GGX VNDF (spherical caps)
-          V3 b,t=onb(s.N,b);V3 Vl(dot(s.V,t),dot(s.V,b),dot(s.V,s.N));V3 vh=normalize(V3(Vl.x*a,Vl.y*a,Vl.z));float ph=2*PI*u,z=(1-v)*(1+vh.z)-vh.z,sn=std::sqrt(clampf(1-z*z,0,1));V3 cc=V3(sn*std::cos(ph),sn*std::sin(ph),z)+vh;V3 m=normalize(V3(cc.x*a,cc.y*a,std::max(1e-5f,cc.z)));
-          V3 Hw=t*m.x+b*m.y+s.N*m.z;q.d=normalize(Hw*(2*dot(s.V,Hw))-s.V);if(s.rough<.5f&&s.coat>.05f)q.sf=eb+V3(fc);else q.sf=cl?V3(fc):eb;q.sf=q.sf*(1/ps);}
-        else{q.spec=false;q.d=cosHemi(s.N,u,v);q.sf=ps>0?V3(0):eb;if(s.rough>=.5f)q.sf=eb*(1/(1-ps));}
-        q.pd=1/(1-ps);float g=dot(q.d,s.Ng);if(g<=1e-3f)q.d=normalize(q.d+s.Ng*(2e-3f-2*g));T.act.push_back(T.path.size());T.path.push_back(q);}
+        Path q;q.px=px;q.thr=V3(1);q.R=V3(0);q.alive=true;q.ao=1;q.fp=0;q.o=s.P+s.Ng*s.eps;giStart(s,u,v,c,h01(h4+fi*0x9e3779b9u),q.d,q.sf,q.pd,q.spec);T.act.push_back(T.path.size());T.path.push_back(q);}
     for(int b=0;b<P.bounces&&!T.act.empty();b++){T.sh.clear();li.clear();size_t n=T.act.size(),nn=0;T.nG+=n;
       if(P.sortGI){static thread_local std::vector<int> tmp;tmp.resize(n);int c[9]={0};auto oc=[&](int i){V3 d=T.path[i].d;return (d.x>0)|(d.y>0)<<1|(d.z>0)<<2;};for(size_t i=0;i<n;i++)c[oc(T.act[i])+1]++;for(int i=0;i<8;i++)c[i+1]+=c[i];for(size_t i=0;i<n;i++)tmp[c[oc(T.act[i])]++]=T.act[i];T.act.swap(tmp);}
       for(size_t i=0;i<n;i+=16){alignas(64) RTCRayHit16 h;alignas(64) int v[16];int m=std::min<size_t>(16,n-i);for(int k=0;k<16;k++){const Path&q=T.path[T.act[k<m?i+k:i]];v[k]=k<m?-1:0;h.ray.org_x[k]=q.o.x;h.ray.org_y[k]=q.o.y;h.ray.org_z[k]=q.o.z;h.ray.dir_x[k]=q.d.x;h.ray.dir_y[k]=q.d.y;h.ray.dir_z[k]=q.d.z;h.ray.tnear[k]=0;h.ray.tfar[k]=1e6f;h.ray.time[k]=0;h.ray.mask[k]=2;h.ray.id[k]=0;h.ray.flags[k]=0;h.hit.geomID[k]=NONE;h.hit.instID[0][k]=NONE;}
