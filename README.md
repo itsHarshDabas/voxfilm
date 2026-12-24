@@ -71,3 +71,7 @@ Long shots can be split into frame ranges and rendered separately, with no warm-
 ## Credits
 
 Ray tracing uses [Embree](https://github.com/RenderKit/embree) and denoising uses [Open Image Denoise](https://github.com/RenderKit/oidn). `setup.sh` installs both; neither is included in this repo.
+
+## Licence
+
+[MIT](LICENSE)
