@@ -71,6 +71,22 @@ Pass options as `key=value`. The full list is at the top of `engine/core.cpp`.
 
 Long shots can be split into frame ranges and rendered separately, with no warm-up frames.
 
+## Cel shading
+
+![The same renderer in cel mode](docs/cel.png)
+
+Set `S.cel.on = true` in a shot's `build()` for flat tones, hard shadow edges and ink outlines, or try it on any shot with `style=cel`. `style=real` turns it off again. The settings are in `struct Cel` in `engine/vf.h`:
+
+| Setting | Meaning |
+|---|---|
+| `bands` | Lit tones above the shadow tone. 1 or 2 for a daylight cartoon look, 3 for lamp light that fades in steps |
+| `shadow`, `key` | Colour left in shadow, brightness of the lit tone |
+| `line`, `crease`, `ink` | Outline width in pixels at 1080 across, strength of lines on inner folds, ink colour |
+| `detail` | Relief and texture smaller than this many blocks is smoothed away |
+| `gi` | Soft bounced light on top of the flat tones. 0 is the flattest and fastest, and skips the denoiser |
+
+Bands and lines are computed exactly instead of being cut from noisy light, so they do not flicker. Cel frames have no film grain, and no motion blur unless you pass `mblur=1`. A material can switch its lines off with `s.ink = 0`, as the grass and leaves here do. The ink lines take many extra rays: dense voxel sets render several times slower on the CPU than in the realistic look. `examples/cel_test.cpp` has two shots, `CELDAY` and `CELNIGHT`.
+
 ## Limits
 
 - Large sets need memory: a full street still used 8.5 GB at 360x640. Do not run two at once on a 16 GB machine.

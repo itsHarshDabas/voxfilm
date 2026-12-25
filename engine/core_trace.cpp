@@ -24,6 +24,11 @@ static inline void evalSurf(const SceneRT&R,uint32_t inst,uint32_t prim,float u,
   const Xf&X=R.cur[inst],&iv=R.inv[inst];in.wP=X.p(in.P);in.seed=I.seed;in.tint=R.tint[inst];in.t=t;in.footprint=fp;
   uint32_t mi=prim<m.M.size()?m.M[prim]:0;static const Material dm;const Material&M=mi<R.S->mats.size()?R.S->mats[mi]:dm;
   shadePoint(M,[](const Material&M,const ShadeIn&in,Surf&q){if(M.fn)M.fn(M,in,q);else plainMaterial(M,in,q);},in,ng,iv,D,s);}
+// cel shading (cel.h): camera rays around a sample, and shadow rays to light centres
+static void celProbe(const SceneRT&R,V3 o,const V3*d,int n,CelHit*out){for(int b=0;b<n;b+=16){alignas(64) RTCRayHit16 h;alignas(64) int v[16];for(int k=0;k<16;k++){bool in=b+k<n;V3 q=d[in?b+k:b];v[k]=in?-1:0;h.ray.org_x[k]=o.x;h.ray.org_y[k]=o.y;h.ray.org_z[k]=o.z;h.ray.dir_x[k]=q.x;h.ray.dir_y[k]=q.y;h.ray.dir_z[k]=q.z;h.ray.tnear[k]=.02f;h.ray.tfar[k]=1e6f;h.ray.time[k]=0;h.ray.mask[k]=1;h.ray.id[k]=0;h.ray.flags[k]=0;h.hit.geomID[k]=NONE;h.hit.instID[0][k]=NONE;}
+    RTCIntersectArguments a;rtcInitIntersectArguments(&a);a.flags=RTC_RAY_QUERY_FLAG_COHERENT;rtcIntersect16(v,R.top,&h,&a);
+    for(int k=0;k<16&&b+k<n;k++){CelHit&c=out[b+k];if(h.hit.geomID[k]==NONE){c.t=-1;continue;}const Xf&iv=R.inv[h.hit.instID[0][k]];V3 g(h.hit.Ng_x[k],h.hit.Ng_y[k],h.hit.Ng_z[k]),D=d[b+k];V3 N=normalize(V3(dot(iv.X,g),dot(iv.Y,g),dot(iv.Z,g)));if(dot(N,D)>0)N=-N;c.t=h.ray.tfar[k];c.P=o+D*c.t;c.N=N;}}}
+static bool celOccluded(const SceneRT&R,V3 o,V3 d,float tn,float tf){alignas(16) RTCRay r={o.x,o.y,o.z,tn,d.x,d.y,d.z,0,tf,4,0,0};rtcOccluded1(R.top,&r);return r.tfar<0;}
 struct ShRay{V3 o,d;float tn,tf;int px;V3 a,b;};
 struct Path{V3 o,d,thr,R,sf;float ao,fp,pd;int px;bool spec,alive;};
 struct Tile{ std::vector<SP> sp; std::vector<ShRay> sh; std::vector<Path> path; std::vector<int> act; std::vector<uint32_t> ord; std::vector<uint8_t> occ;
@@ -56,16 +61,18 @@ static void renderTile(const SceneRT&R,FrameBuf&fb,const Params&P,int x0,int y0,
   const Cam&cam=fb.cam;const Env&env=fb.st.env;int W=P.W,H=P.H,tw=x1-x0,th=y1-y0,np=tw*th;float ft=fb.st.t;float pix=2*cam.th/H;int aa=P.aa,spp=fb.spp;double c0=thr();
   static thread_local std::vector<V3> sA,sN,sE,sE2;static thread_local std::vector<float> sT,cov,sS;sS.assign(np,0);sA.assign(np,V3(0));sN.assign(np,V3(0));sE.assign(np,V3(0));sT.assign(np,0);cov.assign(np,0);T.sp.resize((size_t)np*spp);
   static thread_local std::vector<int> cand;cand.assign((size_t)np*spp,-1); // chosen aa sample
-  static thread_local std::vector<uint8_t> done;done.assign(np,0);static thread_local std::vector<float> cnt;cnt.assign(np,0);static thread_local std::vector<V3> a0,e0;a0.assign(np,V3(-1));e0.assign(np,V3(0));static thread_local std::vector<uint8_t> same;same.assign(np,1);
-  float expo=fb.st.post.exposure;
+  static thread_local std::vector<uint8_t> done;done.assign(np,0);static thread_local std::vector<float> cnt;cnt.assign(np,0);static thread_local std::vector<V3> a0,e0,cl0;cl0.assign(np,V3(0));a0.assign(np,V3(-1));e0.assign(np,V3(0));static thread_local std::vector<uint8_t> same;same.assign(np,1);
+  float expo=fb.st.post.exposure;const Cel&cel=fb.st.cel;
   // ---- primary rays: fixed per-pixel sample pattern (no frame dependence => static shots have a flicker-free G-buffer)
-  for(int s=0;s<aa;s++){if(s==3&&P.adapt)for(int i=0;i<np;i++)if(same[i]&&cnt[i]==3)done[i]=1;for(int by=0;by<th;by+=4)for(int bx=0;bx<tw;bx+=4){alignas(64) RTCRayHit16 h;alignas(64) int v[16];V3 dir[16];int m=0;
+  for(int s=0;s<aa;s++){if(s==(cel.on?CELMIN:3)&&P.adapt)for(int i=0;i<np;i++)if(same[i]&&cnt[i]==s)done[i]=1;for(int by=0;by<th;by+=4)for(int bx=0;bx<tw;bx+=4){alignas(64) RTCRayHit16 h;alignas(64) int v[16];V3 dir[16];int m=0;
       for(int k=0;k<16;k++){int x=x0+bx+(k&3),y=y0+by+(k>>2);bool in=x<x1&&y<y1&&!done[(by+(k>>2))*tw+bx+(k&3)];v[k]=in?-1:0;m+=in;float ox=0,oy=0;if(aa>1){uint32_t hp=hash3(x,y,0,51);if(s){float a=2*PI*((s-1+h01(hp))/(aa-1)),rr=.62f*std::sqrt((((s*5+(hp&7))%(aa-1))+.65f)/(aa-1.f))+.12f;ox=rr*std::cos(a);oy=rr*std::sin(a);}}
         V3 d=cam.dir(x+.5f+ox,y+.5f+oy);dir[k]=d;h.ray.org_x[k]=cam.o.x;h.ray.org_y[k]=cam.o.y;h.ray.org_z[k]=cam.o.z;h.ray.dir_x[k]=d.x;h.ray.dir_y[k]=d.y;h.ray.dir_z[k]=d.z;h.ray.tnear[k]=.02f;h.ray.tfar[k]=1e6f;h.ray.time[k]=0;h.ray.mask[k]=1;h.ray.id[k]=0;h.ray.flags[k]=0;h.hit.geomID[k]=NONE;h.hit.instID[0][k]=NONE;}
       if(!m)continue;T.nP+=m;RTCIntersectArguments a;rtcInitIntersectArguments(&a);a.flags=RTC_RAY_QUERY_FLAG_COHERENT;{PR(6) rtcIntersect16(v,R.top,&h,&a);prefetchHits(R,h.hit.instID[0],h.hit.geomID,h.hit.primID,v);}
       for(int k=0;k<16;k++)if(v[k]){int px=(by+(k>>2))*tw+bx+(k&3);int x=x0+bx+(k&3),y=y0+by+(k>>2);size_t gi=(size_t)y*W+x;V3 fs;float ftm;bool hit=h.hit.geomID[k]!=NONE;float z=hit?h.ray.tfar[k]:1e5f;V3 d=dir[k];float sx=d.x,sy=d.y;(void)sx;(void)sy;
         R.fog.lookup((x+.5f)/W,(y+.5f)/H,z,fs,ftm);sE[px]+=fs;cnt[px]+=1;V3 D=normalize(d);if(!hit){V3 sk=skyRadiance(env,D,ft,pix,true)*ftm;sE[px]+=sk;if(s==0)e0[px]=sk;else if(mx(sk-e0[px])*expo>.004f||mx(e0[px]-sk)*expo>.004f||cov[px]>0)same[px]=0;continue;}
-        SP q;uint32_t inst=h.hit.instID[0][k];{PR(7) evalSurf(R,inst,h.hit.primID[k],h.hit.u[k],h.hit.v[k],V3(h.hit.Ng_x[k],h.hit.Ng_y[k],h.hit.Ng_z[k]),D,z*pix,ft,q);}
+        SP q;uint32_t inst=h.hit.instID[0][k];{PR(7) evalSurf(R,inst,h.hit.primID[k],h.hit.u[k],h.hit.v[k],V3(h.hit.Ng_x[k],h.hit.Ng_y[k],h.hit.Ng_z[k]),D,cel.on?std::max(z*pix,cel.detail*.5f):z*pix,ft,q);}
+        if(cel.on){celPaint(cel,q);float ox=(dot(d,cam.rt)/(cam.th*cam.asp)+1)*.5f*W,oy=(1-dot(d,cam.up)/cam.th)*.5f*H;float ink=inkAt(cel,cam,q,z,ox,oy,h01(hash3(x,y,s,77)),[&](const V3*dd,int n,CelHit*o){celProbe(R,cam.o,dd,n,o);});V3 r=lerp(ink<1?celLight(cel,q,R.L.size(),expo,[&](int i)->const LightRT&{return R.L[i];},[&](V3 o,V3 dd,float tn,float tf){return celOccluded(R,o,dd,tn,tf);}):V3(0),cel.ink*(1/expo),ink);
+          q.A=q.A*(1-ink);q.F0=q.F0*(1-ink);q.coat*=1-ink;sE[px]+=r*ftm;if(s==0)cl0[px]=r;else if(mx(r-cl0[px])*expo>.01f||mx(cl0[px]-r)*expo>.01f)same[px]=0;}
         if(cov[px]==0){fb.z[gi]=z;fb.id[gi]=inst;fb.nr[gi]=packN(q.N,q.rough);}
         {V3 da=q.A-a0[px];if(s==0){a0[px]=q.A;e0[px]=q.emit;}else if(same[px]&&(cov[px]==0||fb.id[gi]!=inst||dot(unpackN(fb.nr[gi]),q.N)<.992f||std::max(mx(da),-std::min(da.x,std::min(da.y,da.z)))>.02f+.05f*mx(q.A)||mx(q.emit)>0||mx(e0[px])>0||std::fabs(z-fb.z[gi])>.01f*z))same[px]=0;}
         cov[px]+=1;sA[px]+=q.A;sS[px]+=lum(envBRDF(q.F0,q.rough,q.NoV))+q.coat*.04f;sN[px]+=q.N;sE[px]+=q.emit*ftm;sT[px]+=ftm;
@@ -77,13 +84,13 @@ static void renderTile(const SceneRT&R,FrameBuf&fb,const Params&P,int x0,int y0,
   double c1=thr();T.tP+=c1-c0;
   static thread_local std::vector<V3> Ld,Ls;Ld.assign(np,V3(0));Ls.assign(np,V3(0));static thread_local std::vector<int> li;double tg=0;
   for(int p=0;p<spp;p++){ // ---- direct light
-    double d0=thr();T.sh.clear();li.clear();SP*sp=&T.sp[(size_t)p*np];const int*cd=&cand[(size_t)p*np];uint32_t fi=(uint32_t)fb.f*spp+p;
-    for(int px=0;px<np;px++)if(cd[px]>=0){int x=x0+px%tw,y=y0+px/tw;uint32_t h=hash3(x,y,17);float xi=fr(h01(h)+fi*.6180339887f);uint32_t h2=hashu(h),h3=hashu(h2);
+    double d0=thr();T.sh.clear();li.clear();T.occ.clear();SP*sp=&T.sp[(size_t)p*np];const int*cd=&cand[(size_t)p*np];uint32_t fi=(uint32_t)fb.f*spp+p;
+    if(!cel.on)for(int px=0;px<np;px++)if(cd[px]>=0){int x=x0+px%tw,y=y0+px/tw;uint32_t h=hash3(x,y,17);float xi=fr(h01(h)+fi*.6180339887f);uint32_t h2=hashu(h),h3=hashu(h2);
         {PR(4) sampleLights(R,sp[px],P.nee,xi,true,fr(h01(h2)+fi*.8191725134f),fr(h01(h3)+fi*.6710436067f),[&](ShRay&q,int i){q.px=px;T.sh.push_back(q);li.push_back(i);});}}
     bucketOrder(T,li,std::max<int>(1,R.L.size()));{PR(5) traceShadow(R,T,true);}for(size_t i=0;i<T.sh.size();i++)if(!T.occ[i]){const ShRay&q=T.sh[i];Ld[q.px]+=q.a;Ls[q.px]+=q.b;}
     double d1=thr();T.tD+=d1-d0;
     // ---- indirect
-    if(P.bounces<1)continue;T.path.clear();T.act.clear();
+    if(P.bounces<1||(cel.on&&cel.gi<=0))continue;T.path.clear();T.act.clear();
     for(int px=0;px<np;px++)if(cd[px]>=0){const SP&s=sp[px];int x=x0+px%tw,y=y0+px/tw;uint32_t h=hash3(x,y,29);uint32_t h2=hashu(h),h3=hashu(h2),h4=hashu(h3);float u=fr(h01(h)+fi*.7548776662f),v=fr(h01(h2)+fi*.5698402910f),c=fr(h01(h3)+fi*.4142135623f);
         Path q;q.px=px;q.thr=V3(1);q.R=V3(0);q.alive=true;q.ao=1;q.fp=0;q.o=s.P+s.Ng*s.eps;giStart(s,u,v,c,h01(h4+fi*0x9e3779b9u),q.d,q.sf,q.pd,q.spec);T.act.push_back(T.path.size());T.path.push_back(q);}
     for(int b=0;b<P.bounces&&!T.act.empty();b++){T.sh.clear();li.clear();size_t n=T.act.size(),nn=0;T.nG+=n;
@@ -107,7 +114,7 @@ static void renderTile(const SceneRT&R,FrameBuf&fb,const Params&P,int x0,int y0,
       for(size_t i=0;i<n;i++)if(T.path[T.act[i]].alive)T.act[nn++]=T.act[i];T.act.resize(nn);}
     float cm=P.giClamp/std::max(1e-6f,expo);for(auto&q:T.path){V3 r=q.R*q.ao;float l=mx(r);if(!(l>=0))continue;if(l>cm)r=r*(cm/l);if(q.spec)Ls[q.px]+=r*q.sf;else{Ld[q.px]+=r*q.pd;Ls[q.px]+=r*q.sf;}}
     T.tG+=thr()-d1;}
-  (void)tg;float is=1.f/spp;for(int y=0;y<th;y++)for(int x=0;x<tw;x++){int px=y*tw+x;size_t g=(size_t)(y0+y)*W+x0+x;for(int k=0;k<3;k++){fb.Ld[g*3+k]=(half)std::min(Ld[px][k]*is,60000.f);fb.Ls[g*3+k]=(half)std::min(Ls[px][k]*is*(cov[px]/std::max(1.f,cnt[px])),60000.f);}}}
+  (void)tg;float is=(cel.on?cel.gi:1.f)/spp;for(int y=0;y<th;y++)for(int x=0;x<tw;x++){int px=y*tw+x;size_t g=(size_t)(y0+y)*W+x0+x;for(int k=0;k<3;k++){fb.Ld[g*3+k]=(half)std::min(Ld[px][k]*is,60000.f);fb.Ls[g*3+k]=(half)std::min(Ls[px][k]*is*(cov[px]/std::max(1.f,cnt[px])),60000.f);}}}
 void renderFrame(SceneRT&R,FrameBuf&fb,const Params&P){auto t0=clk::now();double tp=0,td=0,tg=0;size_t nP=0,nS=0,nG=0;int tx=(P.W+TS-1)/TS,ty=(P.H+TS-1)/TS;
   #pragma omp parallel reduction(+:tp,td,tg,nP,nS,nG)
   {static thread_local Tile T;T.tP=T.tD=T.tG=0;T.nP=T.nS=T.nG=0;

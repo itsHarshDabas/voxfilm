@@ -5,6 +5,7 @@
 //   gpu    : gpu=auto (NVIDIA RTX card when there is one, else CPU) | 0 (CPU) | 1 (GPU or stop) | emu (GPU code on the CPU, for tests)
 //   gpu-check : compiles the GPU program with this binary's materials and reports errors; needs no GPU
 //   options: preset=preview|final  spp= aa= nee= bounces= r= r2= oidn=0|1|2 lod=0 (exact GI geometry) fog=0 dof=0 mblur=0 taa=0 denoise=0 ao=.5 clamp=4 temporal=1 (still through the film pipeline) v=2 (timings) crf=12
+//   look   : style=cel|real (default: what the shot asks for in Scene::cel)  line= (ink width, 0 none) gi= (bounced light in cel, 0 = flattest and fastest) bands=
 //              ex= (exposure multiplier) grain= camx= camy= camz= (camera offset, look-dev only) dbg=albedo|normal|light|fog|count|depth
 #include "core.h"
 #include "gpu.h"
@@ -31,7 +32,8 @@ int main(int c,char**v){std::string id=c>1?v[1]:"";std::map<std::string,std::str
   if(f1<f0)f1=f0;int lastF=std::max(nF-1,f1);
   Scene S;auto tb=clk::now();sh->build(S);printf("%s: %dx%d %s aa=%d spp=%d nee=%d bounces=%d window=+-%d taa=+-%d, frames %d..%d of %d, build %.2fs, %d threads\n",id.c_str(),P.W,P.H,preset.c_str(),P.aa,P.spp,P.nee,P.bounces,P.R,P.R2,f0,f1,nF,since(tb),omp_get_max_threads());fflush(stdout);
   float ex=num("ex",1),grO=num("grain",-1);V3 cof(num("camx",0),num("camy",0),num("camz",0));if(sh->animate)sh->animate(S,0);
-  auto capture=[&](int f,float t,FrameState&s){for(auto&I:S.inst)I.prev=I.xf;if(sh->animate)sh->animate(S,t);s.f=f;s.t=t;size_t n=S.inst.size();s.xf.resize(n);s.vis.resize(n);s.tint.resize(n);for(size_t i=0;i<n;i++){s.xf[i]=S.inst[i].xf;s.vis[i]=S.inst[i].visible;s.tint[i]=S.inst[i].tint;}s.lights=S.lights;s.env=S.env;s.post=S.post;s.post.exposure*=ex;if(grO>=0)s.post.grain=grO;Camera k=S.cam;k.pos+=cof;s.cam=makeCam(k,P.W,P.H);};
+  if(a.count("style")?a["style"]=="cel":S.cel.on){if(!a.count("mblur"))P.mblur=false;if(S.cel.gi<=0||(a.count("gi")&&num("gi",0)<=0)){P.R=0;P.denoise=false;}if(!a.count("aa"))P.aa=std::max(P.aa,12);} // drawn frames are not blurred; without bounced light there is no noise to filter
+  auto capture=[&](int f,float t,FrameState&s){for(auto&I:S.inst)I.prev=I.xf;if(sh->animate)sh->animate(S,t);s.f=f;s.t=t;size_t n=S.inst.size();s.xf.resize(n);s.vis.resize(n);s.tint.resize(n);for(size_t i=0;i<n;i++){s.xf[i]=S.inst[i].xf;s.vis[i]=S.inst[i].visible;s.tint[i]=S.inst[i].tint;}s.lights=S.lights;s.env=S.env;s.post=S.post;s.cel=S.cel;if(a.count("style"))s.cel.on=a["style"]=="cel";if(a.count("line"))s.cel.line=num("line",0);if(a.count("gi"))s.cel.gi=num("gi",0);if(a.count("bands"))s.cel.bands=(int)num("bands",3);s.post.exposure*=ex;if(grO>=0)s.post.grain=grO;Camera k=S.cam;k.pos+=cof;s.cam=makeCam(k,P.W,P.H);};
   auto timeOf=[&](int f){return temporal?f/(float)FPS:tStill;};
   std::unique_ptr<GpuRenderer> gpu;SceneRT R;R.lod=P.lod;{ // probe the whole shot once: which instances ever move, and what the camera sees
     std::vector<FrameState> pr;std::vector<uint8_t> dm(S.inst.size(),0);FrameState fs;for(int f=0;f<=lastF+(temporal?0:1);f++){capture(f,!temporal&&f==lastF+1?tStill:f/(float)FPS,fs);if(f==0){pr.push_back(fs);continue;}for(size_t i=0;i<dm.size();i++)dm[i]|=memcmp(&fs.xf[i],&pr[0].xf[i],sizeof(Xf))!=0||fs.vis[i]!=pr[0].vis[i];if(f%std::max(1,lastF/8)==0||f>=lastF)pr.push_back(fs);}

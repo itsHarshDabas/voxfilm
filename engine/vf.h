@@ -57,8 +57,12 @@ struct Light{ LightType type=L_SPHERE; V3 pos,dir{0,-1,0}; float radius=.1f; /*s
   bool shadowMap=true; /*used for fog light shafts*/ bool on=true; };
 struct Env{ V3 zenith{.004f,.007f,.016f},horizon{.012f,.018f,.034f}; float stars=1; V3 moonDir{.3f,.6f,.2f}; float moonSize=.035f; V3 moonCol{0}; /*visible disc radiance*/
   float fog=.02f, fogHeight=6, fogBase=0; V3 fogAlbedo{.8f,.85f,1}; float fogAniso=.35f; V3 fogAmbient{.004f,.006f,.012f}; float fogNoise=.5f; V3 wind{.15f,0,.05f}; };
+// ---- cel shading: flat tones with hard shadow edges, and ink lines. Off by default; set S.cel.on=true in build(). `style=cel|real` on the command line overrides it.
+struct Cel{ bool on=false; int bands=3; /*lit tones above the shadow tone, 1 = plain two-tone*/ float key=.95f; /*brightness of the top tone*/ V3 shadow{.13f,.14f,.24f}; /*light left in shadow, in final picture brightness*/
+  float gi=.8f; /*bounced light from the path tracer, 0 = none: flattest and fastest*/ float sat=1.2f, highlight=.8f; float detail=.045f; /*relief and texture smaller than this many blocks is smoothed away*/
+  float line=3.2f; /*outline width in pixels at 1080 across, 0 = none*/ float crease=1; /*strength of lines on inner folds*/ float lineNear=5; /*distance in blocks where lines have that width; further away they thin out*/ V3 ink{.010f,.008f,.016f}; };
 // ---- materials: procedural, evaluated at every hit. No bitmap textures anywhere.
-struct Surf{ V3 albedo{.5f}; V3 N; float rough=.8f; float f0=.04f; float metal=0; V3 emit{0}; float sss=0; float coat=0; };
+struct Surf{ V3 albedo{.5f}; V3 N; float rough=.8f; float f0=.04f; float metal=0; V3 emit{0}; float sss=0; float coat=0; float ink=1; /*cel shading: 0 = no ink lines on this surface, for grass and leaves*/ };
 struct ShadeIn{ V3 P,N;            // OBJECT space position (blocks) and geometric/smooth normal
   V3 wP; V3 col; float cav;        // world pos, vertex colour (default 1), vertex cavity/param (default 1)
   uint32_t seed; V3 tint; float footprint; // instance seed & tint; approx pixel size at hit in blocks (use to fade tiny detail)
@@ -82,7 +86,7 @@ struct Mesh{ std::vector<V3> P,N; std::vector<uint32_t> I; std::vector<uint16_t>
 struct Instance{ int mesh=-1; Xf xf,prev; uint32_t seed=0; V3 tint{1}; bool visible=true; bool camVisible=true; bool shadow=true; };
 struct Camera{ V3 pos{0,2,6},target{0,1,0}; float roll=0,fovY=50*PI/180; float focus=0; /*0 = distance to target*/ float aperture=.0f; /*lens radius, blocks*/ };
 struct Post{ float exposure=1, vignette=.35f, grain=.035f, bloom=.06f, fade=1; /*multiplies final image*/ V3 lift{0},gain{1}; float sat=1, contrast=1, chroma=0; };
-struct Scene{ std::vector<Mesh> meshes; std::vector<Material> mats; std::vector<Instance> inst; std::vector<Light> lights; Env env; Camera cam; Post post;
+struct Scene{ std::vector<Mesh> meshes; std::vector<Material> mats; std::vector<Instance> inst; std::vector<Light> lights; Env env; Camera cam; Post post; Cel cel;
   int addMat(Material m){mats.push_back(m);return int(mats.size())-1;}
   int addMesh(Mesh m){meshes.push_back(std::move(m));return int(meshes.size())-1;}
   int add(int mesh,Xf x,uint32_t seed=0,V3 tint=V3(1)){Instance i;i.mesh=mesh;i.xf=i.prev=x;i.seed=seed;i.tint=tint;inst.push_back(i);return int(inst.size())-1;}

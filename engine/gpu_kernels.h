@@ -58,13 +58,19 @@ VF_FN void directLight(const SP&s,int n,float xi,bool spec,float u0,float v0,V3&
   if(!(W>1e-9f))return;float th=W*.02f;int cnt=0;for(int i=0;i<nl;i++)cnt+=w[i]>th;if(cnt>1){V3 pp=s.P+s.Ng*.05f;W=0;for(int i=0;i<nl;i++){if(w[i]>th&&LP.L[i].map>=0)w[i]*=.2f+.8f*mapNearest(LP.maps[LP.L[i].map],pp,.05f);W+=w[i];}}
   float step=W/n,at=xi*step,acc=0;int k=0;for(int i=0;i<nl&&k<n;i++){if(w[i]<=0)continue;acc+=w[i];if(at>=acc)continue;const GLight&l=LP.L[i];float g=step/w[i];V3 D,S;bool ok=lightC(l,s,D,S,spec);
     while(at<acc&&k<n){int kk=k++;at+=step;if(!ok)continue;V3 o,d;float tn,tf;lightRay(l,s,fr(u0+kk*.7548776662f),fr(v0+kk*.5698402910f),o,d,tn,tf);if(!traceOccluded(o,d,tn,tf)){oD+=D*g;oS+=S*g;}}}}
+// ------------------------------------------------------------------ cel shading (cel.h): camera rays around a sample
+VF_FN void celProbe(const V3*d,int n,CelHit*o){V3 c=LP.cur.cam.o;for(int i=0;i<n;i++){GHit h;if(!traceHit(c,d[i],.02f,1e6f,1,h,false)){o[i].t=-1;continue;}const GInst&I=LP.cur.inst[h.inst];const GMesh&m=LP.mesh[I.mesh];const uint32_t*id=m.I+(size_t)h.prim*3;V3 p0=m.P[id[0]],g=cross(m.P[id[1]]-p0,m.P[id[2]]-p0);
+    V3 N=normalize(V3(dot(I.inv.X,g),dot(I.inv.Y,g),dot(I.inv.Z,g)));if(dot(N,d[i])>0)N=-N;o[i].t=h.t;o[i].P=c+d[i]*h.t;o[i].N=N;}}
 // ------------------------------------------------------------------ one pixel: anti-aliased G-buffer, direct light, multi-bounce GI
 VF_FN void kLight(int x,int y){const GFrame&F=LP.cur;const Cam&cam=F.cam;const Env&env=LP.env;int W=LP.W,H=LP.H,aa=LP.aa,spp=F.spp;float ft=LP.t,pix=2*cam.th/H,expo=LP.expo;size_t gi=(size_t)y*W+x;
-  SP sp[GCHUNK];int cand[GCHUNK];for(int p=0;p<GCHUNK;p++)cand[p]=-1;V3 sA(0),sN(0),sE(0),a0(-1),e0(0);float sT=0,sS=0,cov=0,cnt=0;bool same=true;float fz=1e5f;uint32_t fid=GNONE,fnr=packN(V3(0),1);uint32_t hp=hash3(x,y,0,51),h5=hash3(x,y,5);
-  for(int s=0;s<aa;s++){if(s==3&&LP.adapt&&same)break;float ox=0,oy=0;if(s){float a=2*PI*((s-1+h01(hp))/(aa-1)),rr=.62f*std::sqrt((((s*5+(hp&7))%(aa-1))+.65f)/(aa-1.f))+.12f;ox=rr*std::cos(a);oy=rr*std::sin(a);}
+  SP sp[GCHUNK];int cand[GCHUNK];for(int p=0;p<GCHUNK;p++)cand[p]=-1;V3 sA(0),sN(0),sE(0),a0(-1),e0(0),c0(0);float sT=0,sS=0,cov=0,cnt=0;bool same=true;float fz=1e5f;uint32_t fid=GNONE,fnr=packN(V3(0),1);uint32_t hp=hash3(x,y,0,51),h5=hash3(x,y,5);
+  for(int s=0;s<aa;s++){if(s==(LP.cel.on?CELMIN:3)&&LP.adapt&&same)break;float ox=0,oy=0;if(s){float a=2*PI*((s-1+h01(hp))/(aa-1)),rr=.62f*std::sqrt((((s*5+(hp&7))%(aa-1))+.65f)/(aa-1.f))+.12f;ox=rr*std::cos(a);oy=rr*std::sin(a);}
     V3 d=cam.dir(x+.5f+ox,y+.5f+oy);GHit h;bool hit=traceHit(cam.o,d,.02f,1e6f,1,h,false);float z=hit?h.t:1e5f;V3 fs;float ftm;fogLookup((x+.5f)/W,(y+.5f)/H,z,fs,ftm);sE+=fs;cnt+=1;V3 D=normalize(d);
     if(!hit){V3 sk=skyRadiance(env,D,ft,pix,true)*ftm;sE+=sk;if(s==0)e0=sk;else if(mx(sk-e0)*expo>.004f||mx(e0-sk)*expo>.004f||cov>0)same=false;continue;}
-    SP q;evalHit(h,D,z*pix,q);if(cov==0){fz=z;fid=h.inst;fnr=packN(q.N,q.rough);}
+    SP q;evalHit(h,D,LP.cel.on?std::max(z*pix,LP.cel.detail*.5f):z*pix,q);
+    if(LP.cel.on){const Cel&c=LP.cel;celPaint(c,q);float k=inkAt(c,cam,q,z,x+.5f+ox,y+.5f+oy,h01(hash3(x,y,s,77)),celProbe);V3 r=lerp(k<1?celLight(c,q,LP.nL,expo,[](int i)->const GLight&{return LP.L[i];},[](V3 o,V3 d,float tn,float tf){return traceOccluded(o,d,tn,tf);}):V3(0),c.ink*(1/expo),k);
+      q.A=q.A*(1-k);q.F0=q.F0*(1-k);q.coat*=1-k;sE+=r*ftm;if(s==0)c0=r;else if(mx(r-c0)*expo>.01f||mx(c0-r)*expo>.01f)same=false;}
+    if(cov==0){fz=z;fid=h.inst;fnr=packN(q.N,q.rough);}
     V3 da=q.A-a0;if(s==0){a0=q.A;e0=q.emit;}else if(same&&(cov==0||fid!=h.inst||dot(unpackN(fnr),q.N)<.992f||std::max(mx(da),-std::min(da.x,std::min(da.y,da.z)))>.02f+.05f*mx(q.A)||mx(q.emit)>0||mx(e0)>0||std::fabs(z-fz)>.01f*z))same=false;
     cov+=1;sA+=q.A;sS+=lum(envBRDF(q.F0,q.rough,q.NoV))+q.coat*.04f;sN+=q.N;sE+=q.emit*ftm;sT+=ftm;
     for(int p=0;p<LP.pn;p++){int want=(int)((h5+(uint32_t)(F.f*spp+LP.p0+p)*(aa>4?3u:1u))%aa);int score=(s-want+aa)%aa;if(cand[p]<0||score<cand[p]){cand[p]=score;sp[p]=q;}}}
@@ -72,8 +78,8 @@ VF_FN void kLight(int x,int y){const GFrame&F=LP.cur;const Cam&cam=F.cam;const E
   float var=cov>1?clampf(1-nl/cov,0,1):0; // specular AA: widen the lobe by the normal spread inside the pixel
   V3 Ld(0),Ls(0);
   for(int p=0;p<LP.pn;p++){if(cand[p]<0)continue;SP&s0=sp[p];if(var>1e-4f){float a=s0.rough*s0.rough;a=std::sqrt(std::min(1.f,a*a+std::min(var*1.2f,.25f)));s0.rough=std::sqrt(a);}uint32_t fi=(uint32_t)F.f*spp+LP.p0+p;
-    {uint32_t h=hash3(x,y,17),h2=hashu(h),h3=hashu(h2);V3 D,S;directLight(s0,LP.nee,fr(h01(h)+fi*.6180339887f),true,fr(h01(h2)+fi*.8191725134f),fr(h01(h3)+fi*.6710436067f),D,S);Ld+=D;Ls+=S;}
-    if(LP.bounces<1)continue;uint32_t h=hash3(x,y,29),h2=hashu(h),h3=hashu(h2),h4=hashu(h3);V3 d,sf,o=s0.P+s0.Ng*s0.eps;float pd;bool spec;giStart(s0,fr(h01(h)+fi*.7548776662f),fr(h01(h2)+fi*.5698402910f),fr(h01(h3)+fi*.4142135623f),h01(h4+fi*0x9e3779b9u),d,sf,pd,spec);
+    if(!LP.cel.on){uint32_t h=hash3(x,y,17),h2=hashu(h),h3=hashu(h2);V3 D,S;directLight(s0,LP.nee,fr(h01(h)+fi*.6180339887f),true,fr(h01(h2)+fi*.8191725134f),fr(h01(h3)+fi*.6710436067f),D,S);Ld+=D;Ls+=S;}
+    if(LP.bounces<1||(LP.cel.on&&LP.cel.gi<=0))continue;uint32_t h=hash3(x,y,29),h2=hashu(h),h3=hashu(h2),h4=hashu(h3);V3 d,sf,o=s0.P+s0.Ng*s0.eps;float pd;bool spec;giStart(s0,fr(h01(h)+fi*.7548776662f),fr(h01(h2)+fi*.5698402910f),fr(h01(h3)+fi*.4142135623f),h01(h4+fi*0x9e3779b9u),d,sf,pd,spec);
     V3 thr(1),R(0);float ao=1,fp=0;
     for(int b=0;b<LP.bounces;b++){GHit g;if(!traceHit(o,d,0,1e6f,2,g,true)){R+=thr*skyRadiance(env,d,ft,.05f,false);break;}
       if(b==0&&!spec)ao=lerp(1.f,smooth(-.02f,.32f,g.t),LP.ao);fp+=g.t*(spec?.04f:.18f);SP s;evalHit(g,d,fp,s);
@@ -81,7 +87,7 @@ VF_FN void kLight(int x,int y){const GFrame&F=LP.cur;const Cam&cam=F.cam;const E
       s.rough=std::max(s.rough,.5f);s.coat=0;Rng r{hash3(x,y,(int)(fi*8+b),1234)};float r0=r(),r1=r(),r2=r();V3 D,S;directLight(s,1,r0,false,r1,r2,D,S);R+=thr*D*(s.A+s.F0);
       if(b+1>=LP.bounces)break;thr=thr*(s.A+s.F0*.6f);float pc=std::min(1.f,mx(thr)*LP.rr+.05f);if(r()>=pc)break;thr=thr/pc;o=s.P+s.Ng*s.eps;float v=r(),u=r();d=cosHemi(s.N,u,v);float c=dot(d,s.Ng);if(c<=1e-3f)d=normalize(d+s.Ng*(2e-3f-2*c));}
     float cm=LP.giClamp/std::max(1e-6f,expo);V3 r=R*ao;float l=mx(r);if(!(l>=0))continue;if(l>cm)r=r*(cm/l);if(spec)Ls+=r*sf;else{Ld+=r*pd;Ls+=r*sf;}}
-  Ls=Ls*(cov*ia);if(LP.p0==0){LP.accD[gi]=Ld;LP.accS[gi]=Ls;}else{LP.accD[gi]+=Ld;LP.accS[gi]+=Ls;}}
+  Ls=Ls*(cov*ia);if(LP.cel.on){Ld=Ld*LP.cel.gi;Ls=Ls*LP.cel.gi;}if(LP.p0==0){LP.accD[gi]=Ld;LP.accS[gi]=Ls;}else{LP.accD[gi]+=Ld;LP.accS[gi]+=Ls;}}
 // average the samples; an isolated sample may not outshine all its neighbours
 VF_FN void kFinish(int x,int y){int W=LP.W,H=LP.H;size_t g=(size_t)y*W+x;float is=1.f/LP.cur.spp;for(int c=0;c<2;c++){const V3*B=c?LP.accS:LP.accD;V3 v=B[g]*is;
     if(LP.despike>0&&LP.cur.spp<=12&&x>0&&y>0&&x<W-1&&y<H-1){float m=0;for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++)if(i|j)m=std::max(m,mx(B[g+(long long)j*W+i])*is);float l=mx(v),lim=(c?2.f:1.15f)*LP.despike;if(l>m*lim&&l>0)v=v*(m*lim/l);}

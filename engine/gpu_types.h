@@ -1,6 +1,7 @@
 // Data the CPU hands to the GPU kernels. Pointers are addresses in GPU memory.
 #pragma once
 #include "shade.h"
+#include "cel.h"
 #ifdef VF_DEVICE
 #define VF_FN __device__ inline
 #else
@@ -28,7 +29,7 @@ struct GLight{ int type; V3 pos,dir; float radius; V3 power; float lumP,cosIn,co
 struct GMap{ int kind,n; V3 pos,X,Y,Z; float ext,tanA,tn; float*d; };
 struct GFrame{ h16*Ld,*Ls,*A,*Nr,*E,*T,*Sa; float*z; uint32_t*id,*nr; float*q; const GInst*inst; const float*img; Cam cam; int f,spp; float w; }; // one frame's images; same layout as FrameBuf
 struct GHit{ uint32_t inst,prim; float u,v,t; };
-struct GParams{ unsigned long long top; int W,H,qw,qh,y0; int aa,nee,bounces,adapt; float rr,ao,giClamp,despike; int p0,pn; float t,expo; Env env;
+struct GParams{ unsigned long long top; int W,H,qw,qh,y0; int aa,nee,bounces,adapt; float rr,ao,giClamp,despike; int p0,pn; float t,expo; Env env; Cel cel;
   GFrame cur,win[GWIN]; int nWin,nL,nMat,fogM; const GMesh*mesh; const GMat*mat; const GLight*L; const GMap*maps; GMap sm;
   int fx,fy,fz,fogOn; float zn,zf,ln; float*fogS; const uint8_t*noise; V3*accD,*accS; float*tmp,*img,*out,*aux,*nrm; };
 }

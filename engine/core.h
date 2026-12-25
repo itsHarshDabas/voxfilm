@@ -2,6 +2,7 @@
 #pragma once
 #include "vf.h"
 #include "shade.h"
+#include "cel.h"
 #include <embree4/rtcore.h>
 #include "avx512_compat.h"
 #include "win_compat.h"
@@ -23,7 +24,7 @@ constexpr uint32_t NONE=0xffffffffu;
 struct Params{ int W=360,H=640; int aa=4, spp=2, nee=2, bounces=3; int R=0, R2=0; int oidnQ=1; /*0 fast 1 balanced 2 high*/ bool denoise=true, fog=true, dof=true, mblur=true; float rr=1.6f, despike=2.5f, ao=.5f, giClamp=4.f; int fogM=6; std::string dbg; int verbose=1; bool lod=true, taa=true, adapt=true, sortGI=false; float shutter=.5f; };
 Cam makeCam(const Camera&,int W,int H);
 // ---- everything animate() may change, captured per frame
-struct FrameState{ int f=0; float t=0; std::vector<Xf> xf; std::vector<uint8_t> vis; std::vector<V3> tint; std::vector<Light> lights; Env env; Post post; Cam cam; };
+struct FrameState{ int f=0; float t=0; std::vector<Xf> xf; std::vector<uint8_t> vis; std::vector<V3> tint; std::vector<Light> lights; Env env; Post post; Cel cel; Cam cam; };
 // ---- shadow maps (ray cast with Embree; static layer cached, dynamic layer rebuilt per frame)
 struct ShadowMap{ int kind=0; /*0 none,1 ortho,2 octahedral cube-equivalent,3 spot perspective*/ int n=0; V3 pos,X,Y,Z; float ext=1, tanA=1; std::vector<float> stat,d; bool valid=false; bool dynUsed=false;
   bool uvd(V3 P,float&u,float&v,float&dist)const; float vis(V3 P,float bias)const; /*bilinear PCF*/ float visNearest(V3 P,float bias)const; };

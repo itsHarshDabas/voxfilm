@@ -11,7 +11,7 @@ struct Cam{ V3 o,fw,rt,up; float th=1,asp=1; int W=1,H=1; float focus=1,aperture
 inline uint32_t packN(V3 n,float r){auto q=[](float x){return (uint32_t)(clampf(x*.5f+.5f,0,1)*255+.5f);};return q(n.x)|q(n.y)<<8|q(n.z)<<16|(uint32_t)(clampf(r,0,1)*255+.5f)<<24;}
 inline V3 unpackN(uint32_t u){return V3((u&255)/127.5f-1,(u>>8&255)/127.5f-1,(u>>16&255)/127.5f-1);}
 // ---- surfaces
-struct SP{ V3 P,Ng,N,V; V3 A,F0; float rough,coat,sss,NoV; V3 emit; float eps; };
+struct SP{ V3 P,Ng,N,V; V3 A,F0; float rough,coat,sss,NoV; V3 emit; float eps; V3 Ns; float ink; /*mesh normal without bumps, ink strength: for cel.h*/ };
 struct Rng{uint32_t s;float operator()(){s=hashu(s+0x9e3779b9u);return h01(s);}};
 inline float fr(float x){return x-std::floor(x);}
 inline V3 onb(V3 n,V3&b){float s=n.z>=0?1.f:-1.f;float a=-1/(s+n.z),c=n.x*n.y*a;b=V3(c,s+n.y*n.y*a,-n.y);return V3(1+s*n.x*n.x*a,s*c,-s*n.x);}
@@ -23,7 +23,7 @@ inline V3 envBRDF(V3 f0,float r,float nv){float x=1-r,y=-.0275f*r+.0425f,z=-.572
 template<class Eval> inline void shadePoint(const Material&M,Eval&&eval,const ShadeIn&in,V3 ng,const Xf&iv,V3 D,SP&s){
   Surf q;q.N=in.N;q.rough=M.rough;q.f0=M.f0;q.metal=M.metal;eval(M,in,q);
   auto nw=[&](V3 n){return normalize(V3(dot(iv.X,n),dot(iv.Y,n),dot(iv.Z,n)));};V3 n=nw(q.N),g=nw(ng);if(dot(g,D)>0)g=-g;if(dot(n,g)<0)n=n-g*(2*dot(n,g));
-  V3 V=-D;float nv=dot(n,V);if(nv<.02f){n=normalize(n+V*(.02f-nv+.01f));nv=std::max(dot(n,V),.01f);}
+  s.Ns=nw(in.N);if(dot(s.Ns,g)<0)s.Ns=g;s.ink=clampf(q.ink,0,1);V3 V=-D;float nv=dot(n,V);if(nv<.02f){n=normalize(n+V*(.02f-nv+.01f));nv=std::max(dot(n,V),.01f);}
   s.P=in.wP;s.Ng=g;s.N=n;s.V=V;s.NoV=nv;V3 al(clampf(q.albedo.x,0,.96f),clampf(q.albedo.y,0,.96f),clampf(q.albedo.z,0,.96f));float me=clampf(q.metal,0,1);s.A=al*(1-me);s.F0=lerp(V3(clampf(q.f0,0,1)),al,me);
   s.rough=clampf(q.rough,.045f,1);s.coat=clampf(q.coat,0,1);s.sss=clampf(q.sss,0,1);s.emit=q.emit;s.eps=4e-4f+2e-6f*(std::fabs(in.wP.x)+std::fabs(in.wP.y)+std::fabs(in.wP.z));
   if(!(s.A.x>=0&&s.A.y>=0&&s.A.z>=0))s.A=V3(0);if(!(s.emit.x+s.emit.y+s.emit.z>=0))s.emit=V3(0);if(!(s.N.x*s.N.x<=1.1f))s.N=g;}

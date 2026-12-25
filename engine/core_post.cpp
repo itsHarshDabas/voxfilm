@@ -54,8 +54,10 @@ static void motionBlur(const FrameBuf&fb,const FrameState*pv,const FrameState*nx
 // ACES RRT+ODT fit (S. Hill), gently desaturates highlights and keeps rich blacks
 static inline V3 aces(V3 c){V3 a(.59719f*c.x+.35458f*c.y+.04823f*c.z,.07600f*c.x+.90834f*c.y+.01566f*c.z,.02840f*c.x+.13383f*c.y+.83777f*c.z);auto f=[](float v){return (v*(v+.0245786f)-.000090537f)/(v*(.983729f*v+.4329510f)+.238081f);};a=V3(f(a.x),f(a.y),f(a.z));
   return V3(1.60475f*a.x-.53108f*a.y-.07367f*a.z,-.10208f*a.x+1.10813f*a.y-.00605f*a.z,-.00327f*a.x-.07276f*a.y+1.07602f*a.z);}
+// cel shading: colours stay as painted, only light sources above white roll off, towards white
+static inline V3 celFilm(V3 c){float m=std::max(c.x,std::max(c.y,c.z));if(m<=.8f)return c;float t=.8f+.2f*(1-std::exp(-(m-.8f)*3));return lerp(c*(t/m),V3(t),.85f*smooth(1.f,9.f,m));}
 static inline float srgb(float x){x=clampf(x,0,1);return x<.0031308f?12.92f*x:1.055f*std::pow(x,1/2.4f)-.055f;}
-void postChain(FrameBuf&fb,const FrameState*pv,const FrameState*nx,ImgF&col,std::vector<uint8_t>&rgb,const Params&P){int W=P.W,H=P.H;size_t N=(size_t)W*H;const Post&q=fb.st.post;Im img(N);
+void postChain(FrameBuf&fb,const FrameState*pv,const FrameState*nx,ImgF&col,std::vector<uint8_t>&rgb,const Params&P){int W=P.W,H=P.H;size_t N=(size_t)W*H;Post q=fb.st.post;if(fb.st.cel.on)q.grain=0;Im img(N);
   #pragma omp parallel for
   for(size_t i=0;i<N;i++)img[i]=V3(col.c[i*3],col.c[i*3+1],col.c[i*3+2]);
   if(P.dof&&fb.cam.aperture>0)dof(fb,img,W,H);if(P.mblur)motionBlur(fb,pv,nx,img,W,H,P.shutter);
@@ -79,7 +81,7 @@ void postChain(FrameBuf&fb,const FrameState*pv,const FrameState*nx,ImgF&col,std:
   for(int y=0;y<H;y++)for(int x=0;x<W;x++){size_t g=(size_t)y*W+x;float ux=((x+.5f)/W*2-1),uy=((y+.5f)/H*2-1);V3 c=img[g];float r2=ux*ux*asp*asp+uy*uy;
       if(q.chroma>0){float k=q.chroma*.004f*r2;V3 a=bilin(img,W,H,x+.5f+ux*W*.5f*k,y+.5f+uy*H*.5f*k),b=bilin(img,W,H,x+.5f-ux*W*.5f*k,y+.5f-uy*H*.5f*k);c.x=a.x;c.z=b.z;}
       if(q.bloom>0)c=c*(1-q.bloom)+bilin(bl,bw,bh,(x+.5f)*bw/W,(y+.5f)*bh/H)*(q.bloom*1.6f);
-      float vg=1-q.vignette*smooth(.25f,1.25f,std::sqrt(ux*ux*.55f+uy*uy*.75f));c=c*(q.exposure*vg*vg*2.05f);c=aces(c);for(int k=0;k<3;k++)c[k]=clampf(c[k],0,1);
+      float vg=1-q.vignette*smooth(.25f,1.25f,std::sqrt(ux*ux*.55f+uy*uy*.75f));if(fb.st.cel.on)c=celFilm(c*(q.exposure*vg*vg));else{c=c*(q.exposure*vg*vg*2.05f);c=aces(c);}for(int k=0;k<3;k++)c[k]=clampf(c[k],0,1);
       V3 s(srgb(c.x),srgb(c.y),srgb(c.z));s=s*q.gain+q.lift*(V3(1)-s);float l=lum(s);s=V3(l)+(s-V3(l))*q.sat;if(q.contrast!=1)for(int k=0;k<3;k++)s[k]=(s[k]-.38f)*q.contrast+.38f;
       l=clampf(lum(s),0,1);if(q.grain>0){float a=q.grain*(.25f+1.6f*l*(1-l)*1.5f)*.55f;s+=V3(gn[g]*a);}s=s*q.fade;
       uint32_t h=hash3(x,y,fb.f,99);for(int k=0;k<3;k++){float d=h01(h)-.5f;h=hashu(h+k);d+=h01(h)-.5f;rgb[g*3+k]=(uint8_t)clampf(s[k]*255+.5f+d*.5f,0,255);}}}

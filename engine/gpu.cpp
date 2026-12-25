@@ -45,7 +45,7 @@ void GpuRenderer::render(FrameBuf&fb,const Params&P){auto t0=clk::now();auto&I=*
   #pragma omp parallel for schedule(static)
   for(size_t i=0;i<n;i++){const Instance&q=I.inst[i];GInst&o=gi[i];o.xf=s.xf[i];o.inv=inverse(s.xf[i]);o.tint=s.tint[i];o.mesh=q.mesh<0?0:q.mesh;o.seed=q.seed;o.vis=s.vis[i];o.dyn=I.dyn[i];o.pad[0]=o.pad[1]=0;mask[i]=s.vis[i]&&q.mesh>=0?(q.camVisible?1:0)|2|(q.shadow?4:0):0;}
   I.d->upload((void*)g.inst,gi.data(),n*sizeof(GInst));p.top=I.d->place(s,g.inst,mask,I.meshOf);
-  p.aa=P.aa;p.nee=P.nee;p.bounces=P.bounces;p.adapt=P.adapt;p.rr=P.rr;p.ao=P.ao;p.giClamp=P.giClamp;p.despike=P.despike;p.t=s.t;p.expo=s.post.exposure;p.env=s.env;p.cur=g;p.nWin=0;p.fogOn=P.fog&&s.env.fog>0;
+  p.aa=P.aa;p.nee=P.nee;p.bounces=P.bounces;p.adapt=P.adapt;p.rr=P.rr;p.ao=P.ao;p.giClamp=P.giClamp;p.despike=P.despike;p.t=s.t;p.expo=s.post.exposure;p.env=s.env;p.cel=s.cel;p.cur=g;p.nWin=0;p.fogOn=P.fog&&s.env.fog>0;
   std::vector<LightRT> L;gatherLights(s,L);std::vector<GLight> gl;std::vector<GMap> gm;
   for(auto&l:L){GLight o;o.type=l.type;o.pos=l.pos;o.dir=l.dir;o.radius=l.radius;o.power=l.power;o.lumP=l.lumP;o.cosIn=l.cosIn;o.cosOut=l.cosOut;o.volume=l.volume;o.sinA=l.sinA;o.idx=l.idx;o.map=-1;
     o.range=0;if(l.volume>0){float r=l.type==L_SUN?1e9f:std::sqrt(std::max(0.f,l.lumP*l.volume*s.env.fog*s.post.exposure/1.2e-4f));if(r>.05f)o.range=r;}
