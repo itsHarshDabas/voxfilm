@@ -83,7 +83,7 @@ This has only been checked in emulation so far, not on a real card. To try it wi
 ./bin/hello HELLO t=1 gpu=1 out=hello.png           # gpu=1 stops with the reason if the card cannot be used
 ```
 
-After that, `gpu=auto` (the default) uses the card whenever it can start on it and otherwise says why and uses the CPU. An error in the middle of a render stops the program. `gpu=0` always uses the CPU. A build made without `setup_gpu.sh` only uses the CPU. Depth of field, motion blur, bloom and grading still run on the CPU.
+After that, `gpu=auto` (the default) uses the card whenever it can start on it and otherwise says why and uses the CPU. If the card fails in the middle of a render, it rebuilds the shot and finishes on the CPU; with `gpu=1` it stops instead. `gpu=0` always uses the CPU. A build made without `setup_gpu.sh` only uses the CPU. Depth of field, motion blur, bloom and grading still run on the CPU.
 
 ## Cel shading
 

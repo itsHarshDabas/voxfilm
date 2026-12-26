@@ -4,6 +4,7 @@
 #include <OpenImageDenoise/oidn.hpp>
 #include <omp.h>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
 namespace core {
 struct EmuDevice:GpuDevice{ SceneRT R; Params P; std::vector<MatFn> fns; oidn::DeviceRef od; size_t mem=0; std::map<void*,size_t> sz;
@@ -13,7 +14,8 @@ struct EmuDevice:GpuDevice{ SceneRT R; Params P; std::vector<MatFn> fns; oidn::D
   void upload(void*d,const void*s,size_t n)override{memcpy(d,s,n);} void download(void*d,const void*s,size_t n)override{memcpy(d,s,n);}
   void buildMeshes(const std::vector<GMesh>&,const std::vector<size_t>&)override{}
   unsigned long long place(FrameState&fs,const GInst*,const std::vector<uint8_t>&,const std::vector<int>&)override{R.setFrame(fs,P);return 0;}
-  void launch(GpuKernel k,int w,int h,GParams&p)override{LP=p;emuTop=R.top;emuFns=&fns;
+  int failAt=getenv("VF_EMU_FAIL")?atoi(getenv("VF_EMU_FAIL")):0,launches=0; // tests: pretend the card is lost at this launch
+  void launch(GpuKernel k,int w,int h,GParams&p)override{if(failAt&&++launches>=failAt)throw GpuError("failure asked for by VF_EMU_FAIL");LP=p;emuTop=R.top;emuFns=&fns;
     #pragma omp parallel for schedule(dynamic,4)
     for(int y=0;y<h;y++)for(int x=0;x<w;x++)switch(k){
 #define X(n) case KN_##n:k##n(x,y);break;
