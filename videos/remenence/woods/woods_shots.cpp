@@ -72,7 +72,7 @@ void build(Scene&S){WoodsOpt o;o.lo=V3(-20,0,-30);o.hi=V3(20,0,6);o.seed=41;o.ca
   o.leafLo=V3(-8,0,-8);o.leafHi=V3(8,0,6);o.nBush=10;W=buildWoods(S,o);hero=addHeroTrunk(S,W,V3(-1.0f,0,-2.5f),0,1.45f,.55f);S.inst[W.trees[hero].inst].tint=V3(1.8f,1.9f,2.1f);
   addTree(S,W,V3(-3.4f,0,-1.2f),.4f,1.f,1);addTree(S,W,V3(3.6f,0,-4.0f),.9f,1.1f,3);addTree(S,W,V3(-2.2f,0,-6.5f),2.f,.9f,5);
   ho=addActor(S,C_HOST_SOAKED,2);hostLook(ho);as=addDemon(S,D_ASTREK);demonShadowOnly(S,as,true);
-  LT=normalize(V3(-.45f,-.14f,-.88f));shaft=addShaft(S,V3(0,1.3f,0),LT,4.6f,.55f,42,V3(.70f,.82f,1.f));S.lights[shaft].radius=.02f;S.lights[shaft].volume=.6f;S.lights[shaft].power=V3(.70f,.82f,1.f)*70.f;
+  LT=normalize(V3(-.75f,-.16f,-.66f));shaft=addShaft(S,V3(0,1.3f,0),LT,4.6f,.55f,42,V3(.70f,.82f,1.f));S.lights[shaft].radius=.02f;S.lights[shaft].volume=.6f;S.lights[shaft].power=V3(.70f,.82f,1.f)*70.f;
   moonLight(S,normalize(V3(-.2f,-.55f,.81f)),.18f);addLamp(S,K_RIM_COOL,V3(1.6f,2.4f,-1.2f),3.0f);
   look(S,L_WOODS_NIGHT);S.env.moonCol=V3(0);S.env.fog=.022f;S.env.fogAmbient=S.env.fogAmbient*.35f;S.cel.bands=2;S.cel.gi=.35f;}
 void anim(Scene&S,float t){V3 hp=hostPos(t);float wk=1-ease3(1.25f,1.6f,t);float ph=std::min(t,1.6f)*.42f;
@@ -80,8 +80,8 @@ void anim(Scene&S,float t){V3 hp=hostPos(t);float wk=1-ease3(1.25f,1.6f,t);float
   p.root=translate(hp)*rotY(-.05f)*p.root;p.armL=lerp(p.armL,V3(0,0,.06f),.6f);p.armR=lerp(p.armR,V3(0,0,.06f),.6f);p.spine.x=lerp(p.spine.x,-.02f,.7f);
   float sm2=ease3(1.6f,2.7f,t);p.neck.x=lerp(.10f,-.05f,ease3(.6f,1.8f,t));p.neck.z=.10f*sm2;p.lidL=p.lidR=.04f;p.gazeY=.15f;ho.smile=lerp(.15f,.7f,sm2);ho.wide=lerp(0.f,.6f,sm2);poseActor(S,ho,p,t,1);
   // Astrek shadow: grows out of the host's shadow (shadow-only demon just behind him)
-  float g=ease3(1.40f,2.8f,t);float sc=lerp(.47f,1.0f,g);MonsterPose q;q.height=lerp(.92f,1.f,g);q.spine=V3(lerp(.05f,.16f,g),0,0);q.neck=V3(.12f,0,0);q.head=V3(-.18f+.1f*std::sin(t*1.3f),0,.08f*g);
-  V3 R0=hp+V3(-.05f,0,-.30f);q.root=translate(R0)*rotY(-.05f)*scale(V3(sc));float aw=lerp(.15f,1.f,g);
+  float g=ease3(1.40f,2.8f,t);float sc=lerp(.42f,.78f,g);MonsterPose q;q.height=lerp(.92f,1.f,g);q.spine=V3(lerp(.05f,.16f,g),0,0);q.neck=V3(.12f,0,0);q.head=V3(-.18f+.1f*std::sin(t*1.3f),0,.08f*g);
+  V3 R0=hp+V3(-.30f,0,-.30f);q.root=translate(R0)*rotY(-.05f)*scale(V3(sc));float aw=lerp(.15f,1.f,g);
   q.handL=R0+V3((.32f+.50f*aw)*sc,(1.05f+1.55f*aw)*sc,.15f*sc);q.handR=R0+V3(-(.32f+.55f*aw)*sc,(1.05f+1.70f*aw)*sc,.12f*sc);q.handLdir=normalize(V3(.6f,.7f,.1f));q.handRdir=normalize(V3(-.6f,.8f,.1f));q.handLup=V3(0,0,-1);q.handRup=V3(0,0,-1);
   q.curlL=q.curlR=lerp(.5f,.18f,g);q.grin=1;q.jaw=.25f*g;poseDemon(S,as,q,t,0);
   float pk=ease3(0,3,t);S.cam.pos=lerp(V3(1.25f,.30f,3.9f),V3(.92f,.40f,2.95f),pk)+V3(.006f*shake(t,7,1.2f),.005f*shake(t,8,1.2f),0);S.cam.target=lerp(V3(.05f,1.55f,-1.2f),V3(.1f,1.85f,-1.0f),pk);

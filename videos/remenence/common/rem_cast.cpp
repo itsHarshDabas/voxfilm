@@ -138,6 +138,7 @@ static Mesh glassesMesh(Scene&S,const HeadDims&h,bool round){Mesh M;int mt=mkMat
 static void buildBody(Scene&S,const CStyle&st,Built&B,const HeadDims&h,int mSkin,int mHair){
   int mTop=st.soaked?mkMat(S,remm::wet,st.top,0,0,.22f):st.torn?mkMat(S,remm::vcol,st.top,0,0,.85f):mkMat(S,remm::paint,st.top,0,0,.85f),mTop2=st.soaked?mkMat(S,remm::wet,st.top2,0,0,.25f):mkMat(S,remm::paint,st.top2,0,0,.85f);
   int mBot=st.soaked?mkMat(S,remm::wet,st.bottom,0,0,.25f):mkMat(S,remm::paint,st.bottom,0,0,.9f);
+  if(st.soaked){for(int q:{mTop,mTop2,mBot}){S.mats[q].p0=.18f;S.mats[q].rough=.55f;}}
   int mShoe=mkMat(S,remm::paint,st.shoe,0,0,st.shoeK?.22f:.6f,st.shoeK?1.f:0.f),mShoe2=mkMat(S,remm::paint,st.shoe2,0,0,.6f),mWhite=mkMat(S,remm::paint,hex(0xF2F0EA),0,0,.7f);
   float bk=st.bulk;float e=2.5f;
   // ---- torso shells (chest frame: origin at waist; belly frame: waist; pelvis frame: hip joints)

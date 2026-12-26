@@ -164,7 +164,7 @@ void a24(Scene&S,float t){
 
 // =====================================================================================================
 // T25  flashlight across the dining room floor
-struct{int lamp,pool,pool2,glint,glint2;Actor g;} E;
+struct{int lamp,pool,pool2,glint,glint2,occ;Actor g;} E;
 void b25(Scene&S){
   int fl=mat(S,homem::planks,hex(0x5A3620),hex(0x80522F),0,.75f,.17f,1,0);bx(S,fl,V3(-4,-.1f,-3),V3(4,0,2.5f));
   int wall=mat(S,homem::paper,hex(0x6E7468),hex(0x646A60),0,.9f,.2f),trim=pnt(S,0xC9B99C,.5f),wood=pnt(S,0x3E2416,.4f,.3f),white=pnt(S,0xD8D4CC,.6f);
@@ -183,13 +183,14 @@ void b25(Scene&S){
   // the hand: grandma's lavender sleeve, only forearm + hand exist
   E.g=addActor(S,C_GRANDMA,1);for(size_t i=0;i<E.g.parts.size();i++)if(!(i==8||i==10||i==12))S.inst[E.g.parts[i]].visible=false;
   E.g.show[X_GLASSES]=false;E.g.show[X_TEACUP]=false;
+  E.occ=put(S,rbox(V3(.55f,1.35f,.09f),.9f,wall,4),Xf());
   E.lamp=spot(S,V3(1.f,.93f,.80f),V3(-.55f,1.30f,-1.50f),V3(.3f,-1,.9f),19,.135f,.21f,1.8f,.02f);
   addLamp(S,K_MOON,V3(0),.11f,V3(.75f,-.45f,.15f)); // faint moonlight across the boards
   look(S,L_POLICE_NIGHT);S.env.fog=.035f;S.env.fogAlbedo=V3(.9f,.88f,.82f);S.cel.shadow=V3(.075f,.095f,.190f);S.cel.gi=.45f;S.cel.highlight=0;S.post.bloom=.18f;S.post.vignette=.55f;}
 void a25(Scene&S,float t){
   // still hand: palm down on the boards, fingers slightly curled toward the light
   V3 hand(.66f,.030f,.13f);PersonPose p;p.armR=V3(0,0,.0f);p.elbowR=0;p.wristR=V3(.15f,0,0);p.fingersR=.28f;p.lidL=p.lidR=1;
-  Xf R=rotY(-1.25f)*rotX(-PI/2)*rotY(PI/2);p.root=R;V3 h=actorJoint(E.g,p,"handR",0).T;p.root=translate(hand-h)*R;poseActor(S,E.g,p,0);E.g.show[X_GLASSES]=false;if(E.g.extra[X_GLASSES]>=0)S.inst[E.g.extra[X_GLASSES]].visible=false;if(E.g.extra[X_TEACUP]>=0)S.inst[E.g.extra[X_TEACUP]].visible=false;
+  Xf R=rotY(-1.25f)*rotX(-PI/2)*rotY(PI/2);p.root=R;V3 h=actorJoint(E.g,p,"handR",0).T;p.root=translate(hand-h)*R;poseActor(S,E.g,p,0);E.g.show[X_GLASSES]=false;{V3 w=actorJoint(E.g,p,"handR",0).T,e=actorJoint(E.g,p,"elbowR",0).T;V3 d=e-w;d.y=0;d=normalize(d);V3 c=w+d*(.17f+.09f);c.y=1.35f;S.inst[E.occ].xf=translate(c)*Xf{V3(-d.z,0,d.x),V3(0,1,0),d,V3(0)};}if(E.g.extra[X_GLASSES]>=0)S.inst[E.g.extra[X_GLASSES]].visible=false;if(E.g.extra[X_TEACUP]>=0)S.inst[E.g.extra[X_TEACUP]].visible=false;
   // beam: slides in, hesitates on the pool, creeps to the fingers, stops
   V3 a(-1.35f,0,.05f),b(-.08f,0,-.03f),c(.28f,0,.09f);
   V3 tg=t<.55f?lerp(a,b,ss(-.05f,.55f,t)):lerp(b,c,back((t-.66f)/.42f));

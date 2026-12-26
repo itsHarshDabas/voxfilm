@@ -15,7 +15,7 @@ inline void vcol(const Material&m,const ShadeIn&in,Surf&s){s.albedo=m.a*in.col*i
 inline void hair(const Material&m,const ShadeIn&in,Surf&s){V3 c=m.a*in.tint;float y=in.P.y;float band=sm(m.p0-.012f,m.p0,y)*(1-sm(m.p1,m.p1+.012f,y));
   float st=noise3(V3(in.P.x*38.f+in.P.z*21.f,1.3f,in.P.z*9.f),77);band*=sm(.35f,.6f,st)*(in.P.z>-.02f?1.f:.4f);s.albedo=lerp(c,m.b,band);s.rough=.55f;s.f0=.04f;}
 // glossy wet surface (soaked suit, blood pool, ink pool): a colour, rough from m.rough, strong coat
-inline void wet(const Material&m,const ShadeIn&in,Surf&s){float n=noise3(in.P*9.f,31);s.albedo=m.a*in.tint*(.85f+.3f*n);s.rough=m.rough+.1f*n;s.coat=.9f;s.f0=.05f;}
+inline void wet(const Material&m,const ShadeIn&in,Surf&s){float n=noise3(in.P*9.f,31);s.albedo=m.a*in.tint*(.85f+.3f*n);s.rough=m.rough+.1f*n;s.coat=m.p0>0?m.p0:.9f;s.f0=.05f;}
 // white ceramic with a coloured rim above object height p0 (teacup)
 inline void ceramic(const Material&m,const ShadeIn&in,Surf&s){bool rim=in.P.y>m.p0;s.albedo=rim?m.b:m.a;s.rough=.18f;s.coat=1;s.f0=.05f;}
 // glass shard: dark tinted, mirror coat; emit faint edge colour b*emit so shards read against black
