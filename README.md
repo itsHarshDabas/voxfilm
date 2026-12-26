@@ -1,12 +1,12 @@
 # VOXFILM
 
-A CPU path-traced renderer for animated videos in a dense, high-detail voxel style, plus reusable sets and characters. A video is a set of shots written in C++. The program renders each shot to PNG frames or an MP4.
+A path-traced renderer for animated videos in a dense, high-detail voxel style, plus reusable sets and characters. A video is a set of shots written in C++. The program renders each shot to PNG frames or an MP4.
 
 ![Starter shot: a villager beside a barrel at night](docs/hello.png)
 
 ## Quick start
 
-Needs Ubuntu 24.04 (or WSL2 with it) on an x86-64 CPU with AVX2. AVX-512 is used when present. No GPU is used.
+Needs Ubuntu 24.04 (or WSL2 with it) on an x86-64 CPU with AVX2. AVX-512 is used when present. An NVIDIA RTX card is optional, see [GPU rendering](#gpu-rendering-experimental).
 
 ```bash
 ./setup.sh                                          # Embree 4, ffmpeg, Open Image Denoise 2.3.3
@@ -67,9 +67,23 @@ Pass options as `key=value`. The full list is at the top of `engine/core.cpp`.
 | `preset=preview\|final` | Speed or quality |
 | `spp= aa= bounces=` | Samples and light bounces |
 | `mp4=x.mp4` or `dir=frames` | Video or PNG frames |
+| `gpu=auto\|0\|1\|emu` | Card if usable, CPU, card or stop, GPU code run on the CPU for tests |
+| `style=cel\|real` | Override the look a shot asks for |
 | `v=2` | Timings |
 
 Long shots can be split into frame ranges and rendered separately, with no warm-up frames.
+
+## GPU rendering (experimental)
+
+This has only been checked in emulation so far, not on a real card. To try it with an RTX card and driver 570 or newer:
+
+```bash
+./setup_gpu.sh                                      # OptiX headers and compiler, into third/
+./build.sh template bin/hello                       # build again
+./bin/hello HELLO t=1 gpu=1 out=hello.png           # gpu=1 stops with the reason if the card cannot be used
+```
+
+After that, `gpu=auto` (the default) uses the card whenever it can start on it and otherwise says why and uses the CPU. An error in the middle of a render stops the program. `gpu=0` always uses the CPU. A build made without `setup_gpu.sh` only uses the CPU. Depth of field, motion blur, bloom and grading still run on the CPU.
 
 ## Cel shading
 
